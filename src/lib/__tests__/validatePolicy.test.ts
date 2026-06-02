@@ -135,4 +135,33 @@ describe('validatePolicy', () => {
       expect(errors.some(e => e.message.toLowerCase().includes('duplicate'))).toBe(true)
     })
   })
+
+  describe('scope and refId on semantic errors', () => {
+    it('includes scope="rules" and refId=rule.id on dangling includeGroups error', () => {
+      const policy = {
+        ...VALID_POLICY,
+        rules: [{ ...VALID_POLICY.rules[0], includeGroups: ['ffffffff-dead-dead-dead-ffffffffffff'] }],
+      }
+      const errors = validatePolicy(policy)
+      const e = errors.find(err => err.message.includes('ffffffff-dead-dead-dead-ffffffffffff'))
+      expect(e?.scope).toBe('rules')
+      expect(e?.refId).toBe(VALID_POLICY.rules[0].id)
+    })
+
+    it('includes scope="groups" and refId=group.id on groupId clause dangling ref', () => {
+      const policy = {
+        ...VALID_POLICY,
+        groups: [{
+          $type: 'device' as const,
+          id: 'aaaaaaaa-0000-0000-0000-000000000001',
+          name: 'Derived',
+          query: { $type: 'all' as const, clauses: [{ $type: 'groupId' as const, value: 'dddddddd-dead-dead-dead-dddddddddddd' }] },
+        }],
+      }
+      const errors = validatePolicy(policy)
+      const e = errors.find(err => err.message.includes('dddddddd-dead-dead-dead-dddddddddddd'))
+      expect(e?.scope).toBe('groups')
+      expect(e?.refId).toBe('aaaaaaaa-0000-0000-0000-000000000001')
+    })
+  })
 })
