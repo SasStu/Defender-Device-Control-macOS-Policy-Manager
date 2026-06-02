@@ -100,4 +100,6 @@ export interface ValidationError {
   severity: ValidationSeverity
   message: string
   path?: string
+  scope?: 'groups' | 'rules' | 'settings'
+  refId?: string
 }
