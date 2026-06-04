@@ -10,10 +10,11 @@ interface ExportModalProps {
   setWrapper: (w: MobileconfigWrapper) => void
   errors: ValidationError[]
   onClose: () => void
+  onExported: () => void
   toast: (msg: string, kind?: 'ok' | 'err') => void
 }
 
-export function ExportModal({ policy, wrapper, setWrapper, errors, onClose, toast }: ExportModalProps) {
+export function ExportModal({ policy, wrapper, setWrapper, errors, onClose, onExported, toast }: ExportModalProps) {
   const errCount = errors.filter(e => e.severity === 'error').length
 
   const xml = useMemo(() => {
@@ -29,6 +30,7 @@ export function ExportModal({ policy, wrapper, setWrapper, errors, onClose, toas
     a.click()
     URL.revokeObjectURL(a.href)
     toast('Exported .mobileconfig')
+    onExported()
   }
 
   const copyXml = () => {

@@ -19,24 +19,6 @@ function plistDictToMap(dict: Element): Map<string, Element> {
   return map
 }
 
-function plistValue(el: Element): unknown {
-  switch (el.tagName) {
-    case 'string': return el.textContent ?? ''
-    case 'integer': return parseInt(el.textContent ?? '0', 10)
-    case 'real': return parseFloat(el.textContent ?? '0')
-    case 'true': return true
-    case 'false': return false
-    case 'dict': {
-      const obj: Record<string, unknown> = {}
-      plistDictToMap(el).forEach((v, k) => { obj[k] = plistValue(v) })
-      return obj
-    }
-    case 'array':
-      return Array.from(el.children).map(plistValue)
-    default:
-      return el.textContent ?? ''
-  }
-}
 
 export function parseMobileconfig(xml: string): ParseResult {
   const doc = new DOMParser().parseFromString(xml, 'application/xml')
@@ -49,13 +31,23 @@ export function parseMobileconfig(xml: string): ParseResult {
   const outerMap = plistDictToMap(rootDict)
 
   // Extract wrapper metadata from outer dict
+  // PayloadRemovalDisallowed=true means NOT removable; PayloadRemovable=true means IS removable
+  const removalDisallowed = outerMap.get('PayloadRemovalDisallowed')
+  const removableLegacy = outerMap.get('PayloadRemovable')
+  let payloadRemovable: boolean
+  if (removalDisallowed) {
+    payloadRemovable = removalDisallowed.tagName === 'false'
+  } else {
+    payloadRemovable = removableLegacy?.tagName === 'true'
+  }
+
   const wrapper: MobileconfigWrapper = {
     payloadDisplayName: (outerMap.get('PayloadDisplayName')?.textContent ?? ''),
     payloadOrganization: (outerMap.get('PayloadOrganization')?.textContent ?? ''),
     payloadUUID: (outerMap.get('PayloadUUID')?.textContent ?? ''),
     payloadIdentifier: (outerMap.get('PayloadIdentifier')?.textContent ?? ''),
     payloadScope: (outerMap.get('PayloadScope')?.textContent ?? 'System'),
-    payloadRemovable: outerMap.get('PayloadRemovable')?.tagName === 'true',
+    payloadRemovable,
     payloadVersion: parseInt(outerMap.get('PayloadVersion')?.textContent ?? '1', 10),
     payloadType: '',
     payloadDescription: '',
@@ -70,7 +62,15 @@ export function parseMobileconfig(xml: string): ParseResult {
 
   for (const innerDict of Array.from(innerDicts)) {
     const innerMap = plistDictToMap(innerDict)
-    const policyEl = innerMap.get('policy')
+
+    // Prefer deviceControl > policy (standard Defender format), fall back to top-level policy
+    let policyEl: Element | undefined
+    const deviceControlEl = innerMap.get('deviceControl')
+    if (deviceControlEl && deviceControlEl.tagName === 'dict') {
+      policyEl = plistDictToMap(deviceControlEl).get('policy')
+    }
+    if (!policyEl) policyEl = innerMap.get('policy')
+
     if (policyEl && policyEl.tagName === 'string') {
       policyString = policyEl.textContent
       const payloadType = innerMap.get('PayloadType')?.textContent ?? ''

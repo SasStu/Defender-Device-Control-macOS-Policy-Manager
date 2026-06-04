@@ -93,7 +93,7 @@ function EntryEditor({ entry, onChange, onDelete, canDelete }: EntryEditorProps)
 
   const setEnf = (type: string) => {
     const m = ENFORCEMENTS.find(x => x.type === type) ?? ENFORCEMENTS[0]
-    const next: Entry['enforcement'] = { $type: type as Entry['enforcement']['$type'] }
+    const next = { $type: type as Entry['enforcement']['$type'] } as Entry['enforcement']
     if (m.optionsRequired) (next as Record<string, unknown>)['options'] = [m.optionsEnum[0]]
     onChange({ enforcement: next })
   }
@@ -182,7 +182,7 @@ interface RuleBodyProps {
   onDelete: () => void
 }
 
-function RuleBody({ rule, groups, policy, onUpdate, onDelete }: RuleBodyProps) {
+function RuleBody({ rule, groups, policy: _policy, onUpdate, onDelete }: RuleBodyProps) {
   const entries = rule.entries ?? []
 
   const updEntry = (i: number, patch: Partial<Entry>) =>

@@ -43,6 +43,8 @@ const ICONS: Record<string, string> = {
   filter:      '<path d="M4 5h16l-6 7v6l-4 2v-8L4 5z"/>',
   folder:      '<path d="M3 7a2 2 0 012-2h4l2 2h8a2 2 0 012 2v8a2 2 0 01-2 2H5a2 2 0 01-2-2V7z"/>',
   power:       '<path d="M12 3v9M6.5 7a8 8 0 1011 0"/>',
+  sun:         '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M2 12h2M20 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M5.6 18.4l1.4-1.4M17 7l1.4-1.4"/>',
+  moon:        '<path d="M21 12.8A9 9 0 1111.2 3a7 7 0 009.8 9.8z"/>',
 }
 
 interface IconProps {
