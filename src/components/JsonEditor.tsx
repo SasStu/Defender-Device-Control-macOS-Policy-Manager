@@ -11,6 +11,7 @@ interface JsonEditorProps {
   text: string
   parseError: { message: string; line: number | null } | null
   errors: ValidationError[]
+  dark: boolean
   onChange: (txt: string) => void
   onFormat: () => void
   onEditorMount: (ed: editor.IStandaloneCodeEditor) => void
@@ -28,7 +29,7 @@ const configureMonaco: BeforeMount = (monaco) => {
   })
 }
 
-export function JsonEditor({ text, parseError, errors, onChange, onFormat, onEditorMount }: JsonEditorProps) {
+export function JsonEditor({ text, parseError, errors, dark, onChange, onFormat, onEditorMount }: JsonEditorProps) {
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
 
   const handleMount: OnMount = useCallback((ed) => {
@@ -61,7 +62,7 @@ export function JsonEditor({ text, parseError, errors, onChange, onFormat, onEdi
           onChange={val => onChange(val ?? '')}
           beforeMount={configureMonaco}
           onMount={handleMount}
-          theme="vs"
+          theme={dark ? 'vs-dark' : 'vs'}
           options={{
             tabSize: 2,
             insertSpaces: true,

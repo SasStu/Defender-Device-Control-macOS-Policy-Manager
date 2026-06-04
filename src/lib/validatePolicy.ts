@@ -25,9 +25,6 @@ function err(
   return { severity, message, ...opts }
 }
 
-function shortId(id: string): string {
-  return id.length > 12 ? id.slice(0, 8) + '…' : id
-}
 
 function validateQuery(q: AnyObj, ownerName: string, errors: ValidationError[], refId: string | undefined): void {
   if (!q || typeof q !== 'object') return

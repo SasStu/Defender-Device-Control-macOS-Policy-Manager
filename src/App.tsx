@@ -40,6 +40,17 @@ export default function App() {
   const [dirty,      setDirty]      = useState(false)
   const [modal,      setModal]      = useState<'export' | 'import' | null>(null)
   const [toasts,     setToasts]     = useState<{ id: number; msg: string; kind: 'ok' | 'err' }[]>([])
+  const [dark, setDark] = useState(() => {
+    const stored = localStorage.getItem('theme')
+    const isDark = stored ? stored === 'dark' : window.matchMedia('(prefers-color-scheme: dark)').matches
+    document.documentElement.setAttribute('data-theme', isDark ? 'dark' : 'light')
+    return isDark
+  })
+
+  useEffect(() => {
+    document.documentElement.setAttribute('data-theme', dark ? 'dark' : 'light')
+    localStorage.setItem('theme', dark ? 'dark' : 'light')
+  }, [dark])
 
   const editorRef = useRef<editor.IStandaloneCodeEditor | null>(null)
 
@@ -136,51 +147,57 @@ export default function App() {
   const groups = policy?.groups ?? []
   const rules  = policy?.rules  ?? []
 
-  // ── Welcome (no policy loaded) ─────────────────────────────────────────────
-  if (!policy) {
-    return (
-      <>
-        <Welcome
-          onNew={()    => loadPolicy(createNewPolicy(), defaultWrapper(), 'groups')}
-          onSample={()  => { const s = sampleData(); loadPolicy(s.policy, s.wrapper, 'source') }}
-          onImport={()  => setModal('import')}
-          onPaste={()   => { loadPolicy(createNewPolicy(), defaultWrapper(), 'source') }}
-        />
-        {modal === 'import' && (
-          <ImportModal toast={toast} onClose={() => setModal(null)}
-            onImport={r => loadPolicy(r.policy, r.wrapper, 'source')} />
-        )}
-        <Toasts toasts={toasts} />
-      </>
-    )
-  }
-
-  // ── Main app ───────────────────────────────────────────────────────────────
+  // ── App shell (always rendered) ───────────────────────────────────────────
   return (
     <div className="app">
       {/* ── Titlebar ─────────────────────────────────────────────────────── */}
       <div className="titlebar">
-        <div className="brand">
+        <div className={policy ? 'brand brand--clickable' : 'brand'} title={policy ? 'Back to start' : undefined} onClick={policy ? () => {
+          if (dirty && !window.confirm('You have unexported changes. Go back to the start screen anyway?')) return
+          setPolicy(null)
+        } : undefined}>
           <div className="brand-mark"><Icon name="shieldcheck" /></div>
           <div>
             <div className="brand-name"><b>Defender</b> Device Control</div>
           </div>
         </div>
-        <div className="doc-name">
-          <Icon name="doc" className="doc-icn" style={{ width: 16, height: 16 }} />
-          <span className="doc-title">{wrapper.payloadDisplayName || 'Untitled policy'}</span>
-          {dirty && <span className="doc-dirty" title="Unsaved changes">•</span>}
-        </div>
+        {policy && (
+          <div className="doc-name">
+            <Icon name="doc" className="doc-icn" style={{ width: 16, height: 16 }} />
+            <span className="doc-title">{wrapper.payloadDisplayName || 'Untitled policy'}</span>
+            {dirty && <span className="doc-dirty" title="Unsaved changes">•</span>}
+          </div>
+        )}
         <div className="bar-spacer" />
         <div className="bar-tools">
-          <Btn kind="ghost" size="sm" icon="beaker" onClick={() => setSection('simulator')}>Test</Btn>
+          <Btn kind="ghost" size="sm" icon={dark ? 'sun' : 'moon'} onClick={() => setDark(d => !d)} title={dark ? 'Switch to light mode' : 'Switch to dark mode'} />
+          {policy && <Btn kind="ghost" size="sm" icon="beaker" onClick={() => setSection('simulator')}>Test</Btn>}
           <Btn kind="ghost" size="sm" icon="upload" onClick={() => setModal('import')}>Import</Btn>
-          <Btn kind="primary" size="sm" icon="download" onClick={() => setModal('export')}>Export</Btn>
+          {policy && <Btn kind="primary" size="sm" icon="download" onClick={() => setModal('export')}>Export</Btn>}
         </div>
       </div>
 
-      {/* ── Body ─────────────────────────────────────────────────────────── */}
-      <div className="app-body">
+      {/* ── Welcome (no policy loaded) ──────────────────────────────────── */}
+      {!policy && (
+        <Welcome
+          onNew={()   => loadPolicy(createNewPolicy(), defaultWrapper(), 'groups')}
+          onSample={()  => { const s = sampleData(); loadPolicy(s.policy, s.wrapper, 'source') }}
+          onImport={()  => setModal('import')}
+          onPaste={async () => {
+            try {
+              const text = await navigator.clipboard.readText()
+              const p = JSON.parse(text) as Policy
+              loadPolicy(p, defaultWrapper(), 'source')
+            } catch {
+              toast('Could not read clipboard — paste your JSON into the editor manually', 'err')
+              loadPolicy(createNewPolicy(), defaultWrapper(), 'source')
+            }
+          }}
+        />
+      )}
+
+      {/* ── Editor body + status bar (policy loaded) ───────────────────── */}
+      {policy && <><div className="app-body">
         {/* Rail */}
         <div className="rail">
           <div className="nav">
@@ -252,7 +269,7 @@ export default function App() {
               <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
                 <div style={{ flex: 1, display: 'flex', minWidth: 0 }}>
                   <JsonEditor text={jsonText} onChange={onJsonChange} errors={errors}
-                    parseError={parseError} onFormat={formatJson} onEditorMount={onEditorMount} />
+                    parseError={parseError} onFormat={formatJson} onEditorMount={onEditorMount} dark={dark} />
                 </div>
               </div>
             )}
@@ -297,12 +314,14 @@ export default function App() {
         </div>
         <div className="status-item mono">com.microsoft.wdav</div>
         <div className="status-item mono" style={{ color: 'var(--y-deep)' }}>macOS · System</div>
-      </div>
+      </div></>}
+
 
       {/* ── Modals ────────────────────────────────────────────────────────── */}
-      {modal === 'export' && (
+      {modal === 'export' && policy && (
         <ExportModal policy={policy} wrapper={wrapper} setWrapper={setWrapper}
-          errors={errors} toast={toast} onClose={() => setModal(null)} />
+          errors={errors} toast={toast} onClose={() => setModal(null)}
+          onExported={() => setDirty(false)} />
       )}
       {modal === 'import' && (
         <ImportModal toast={toast} onClose={() => setModal(null)}

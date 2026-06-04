@@ -1,4 +1,3 @@
-import { useState } from 'react'
 import type { Policy, DeviceGroup, ValidationError } from '../lib/types'
 import { regenerateUUID } from '../lib/regenerateUUID'
 import { shortId } from '../lib/constants'
