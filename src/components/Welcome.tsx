@@ -5,9 +5,10 @@ interface WelcomeProps {
   onSample: () => void
   onImport: () => void
   onPaste: () => void
+  onPasteMobileconfig: () => void
 }
 
-export function Welcome({ onNew, onSample, onImport, onPaste }: WelcomeProps) {
+export function Welcome({ onNew, onSample, onImport, onPaste, onPasteMobileconfig }: WelcomeProps) {
   return (
     <div className="welcome">
       <div className="welcome-inner">
@@ -29,6 +30,11 @@ export function Welcome({ onNew, onSample, onImport, onPaste }: WelcomeProps) {
             <div className="wc-icn"><Icon name="upload" /></div>
             <h3>Import .mobileconfig</h3>
             <p>Round-trip an existing configuration profile.</p>
+          </button>
+          <button className="wcard" onClick={onPasteMobileconfig}>
+            <div className="wc-icn"><Icon name="clipboard" /></div>
+            <h3>Paste .mobileconfig</h3>
+            <p>Parse a full configuration profile from the clipboard.</p>
           </button>
           <button className="wcard" onClick={onPaste}>
             <div className="wc-icn"><Icon name="braces" /></div>
