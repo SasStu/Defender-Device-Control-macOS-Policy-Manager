@@ -16,6 +16,7 @@ import { ValidationView } from './components/ValidationView'
 import { SimulatorView } from './components/SimulatorView'
 import { ExportModal } from './components/ExportModal'
 import { ImportModal } from './components/ImportModal'
+import { PasteMobileconfigModal } from './components/PasteMobileconfigModal'
 
 type Section = 'source' | 'groups' | 'rules' | 'settings' | 'simulator' | 'validation'
 
@@ -38,7 +39,7 @@ export default function App() {
   const [section,    setSection]    = useState<Section>('source')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dirty,      setDirty]      = useState(false)
-  const [modal,      setModal]      = useState<'export' | 'import' | null>(null)
+  const [modal,      setModal]      = useState<'export' | 'import' | 'paste-mc' | null>(null)
   const [toasts,     setToasts]     = useState<{ id: number; msg: string; kind: 'ok' | 'err' }[]>([])
   const [dark, setDark] = useState(() => {
     const stored = localStorage.getItem('theme')
@@ -193,6 +194,7 @@ export default function App() {
               loadPolicy(createNewPolicy(), defaultWrapper(), 'source')
             }
           }}
+          onPasteMobileconfig={() => setModal('paste-mc')}
         />
       )}
 
@@ -325,6 +327,10 @@ export default function App() {
       )}
       {modal === 'import' && (
         <ImportModal toast={toast} onClose={() => setModal(null)}
+          onImport={r => loadPolicy(r.policy, r.wrapper, 'source')} />
+      )}
+      {modal === 'paste-mc' && (
+        <PasteMobileconfigModal toast={toast} onClose={() => setModal(null)}
           onImport={r => loadPolicy(r.policy, r.wrapper, 'source')} />
       )}
 
