@@ -214,6 +214,7 @@ input, textarea, select { font-family: inherit; }
 .nav-badge.warnb { color: var(--y-deep); background: var(--warn-soft); }
 
 .rail-divider { height: 1px; background: var(--line); margin: 4px 12px; }
+.nav-sep { height: 1px; background: var(--line); margin: 5px 8px; }
 
 /* outline tree */
 .tree { padding: 2px 8px 10px; overflow-y: auto; flex: 1; min-height: 0; }
