@@ -277,7 +277,8 @@ export default function App() {
             )}
             {section === 'groups' && (
               <GroupsView policy={policy} setPolicy={updatePolicy}
-                selectedId={selectedId} onSelect={setSelectedId} flagsFor={flagsFor} />
+                selectedId={selectedId} onSelect={setSelectedId} flagsFor={flagsFor}
+                onGoToRules={() => { setSection('rules'); setSelectedId(null) }} />
             )}
             {section === 'rules' && (
               <RulesView policy={policy} setPolicy={updatePolicy}
