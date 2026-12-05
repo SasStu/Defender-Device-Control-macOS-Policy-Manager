@@ -1,4 +1,4 @@
-import { Fragment, useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { Fragment, lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import type { editor } from 'monaco-editor'
 import type { Policy, MobileconfigWrapper, ValidationError } from './lib/types'
 import { validatePolicy } from './lib/validatePolicy'
@@ -7,7 +7,6 @@ import { defaultWrapper, sampleData } from './lib/sampleData'
 import { Icon } from './components/icons'
 import { Btn } from './components/primitives'
 import { Welcome } from './components/Welcome'
-import { JsonEditor } from './components/JsonEditor'
 import { SourceHelper } from './components/SourceHelper'
 import { GroupsView } from './components/GroupsView'
 import { RulesView } from './components/RulesView'
@@ -17,6 +16,9 @@ import { SimulatorView } from './components/SimulatorView'
 import { ExportModal } from './components/ExportModal'
 import { ImportModal } from './components/ImportModal'
 import { PasteMobileconfigModal } from './components/PasteMobileconfigModal'
+
+// Monaco is large: load the JSON editor only when the JSON Source view is opened
+const JsonEditor = lazy(() => import('./components/JsonEditor').then(m => ({ default: m.JsonEditor })))
 
 type Section = 'source' | 'groups' | 'rules' | 'settings' | 'simulator' | 'validation'
 
@@ -275,8 +277,10 @@ export default function App() {
             {section === 'source' && (
               <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
                 <div style={{ flex: 1, display: 'flex', minWidth: 0 }}>
+                  <Suspense fallback={<div className="muted" style={{ padding: 20 }}>Loading editor…</div>}>
                   <JsonEditor text={jsonText} onChange={onJsonChange} errors={errors}
                     parseError={parseError} onFormat={formatJson} onEditorMount={onEditorMount} dark={dark} />
+                  </Suspense>
                 </div>
               </div>
             )}
