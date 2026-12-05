@@ -13,6 +13,7 @@ import './actionbar.css';
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 class ActionBar extends Disposable {
+    get viewItems() { return this._viewItems; }
     get onDidBlur() { return this._onDidBlur.event; }
     get onDidCancel() { return this._onDidCancel.event; }
     get onDidRun() { return this._onDidRun.event; }
@@ -46,7 +47,7 @@ class ActionBar extends Disposable {
         }
         this._actionRunnerDisposables.add(this._actionRunner.onDidRun(e => this._onDidRun.fire(e)));
         this._actionRunnerDisposables.add(this._actionRunner.onWillRun(e => this._onWillRun.fire(e)));
-        this.viewItems = [];
+        this._viewItems = [];
         this.focusedItem = undefined;
         this.domNode = document.createElement('div');
         this.domNode.className = 'monaco-action-bar';
@@ -169,9 +170,11 @@ class ActionBar extends Disposable {
         }
     }
     isTriggerKeyEvent(event) {
+        const item = this.focusedItem !== undefined ? this.viewItems[this.focusedItem] : undefined;
+        const hasAlternative = item instanceof BaseActionViewItem && item.getActionToRun(event) !== item._action;
         let ret = false;
         this._triggerKeys.keys.forEach(keyCode => {
-            ret = ret || event.equals(keyCode);
+            ret = ret || event.equals(keyCode) || (hasAlternative && event.equals(keyCode | (event.altKey ? 512 /* KeyMod.Alt */ : 0) | (event.shiftKey ? 1024 /* KeyMod.Shift */ : 0)));
         });
         return ret;
     }
@@ -206,6 +209,9 @@ class ActionBar extends Disposable {
     }
     getContainer() {
         return this.domNode;
+    }
+    hasAction(action) {
+        return this.viewItems.findIndex(candidate => candidate.action.id === action.id) !== -1;
     }
     getAction(indexOrElement) {
         // by index
@@ -254,11 +260,11 @@ class ActionBar extends Disposable {
             item.render(actionViewItemElement);
             if (index === null || index < 0 || index >= this.actionsList.children.length) {
                 this.actionsList.appendChild(actionViewItemElement);
-                this.viewItems.push(item);
+                this._viewItems.push(item);
             }
             else {
                 this.actionsList.insertBefore(actionViewItemElement, this.actionsList.children[index]);
-                this.viewItems.splice(index, 0, item);
+                this._viewItems.splice(index, 0, item);
                 index++;
             }
         });
@@ -298,19 +304,13 @@ class ActionBar extends Disposable {
         this.refreshRole();
     }
     getWidth(index) {
-        if (index >= 0 && index < this.actionsList.children.length) {
-            const item = this.actionsList.children.item(index);
-            if (item) {
-                return item.clientWidth;
-            }
-        }
-        return 0;
+        return this.actionsList.children.item(index)?.clientWidth ?? 0;
     }
     pull(index) {
         if (index >= 0 && index < this.viewItems.length) {
             this.actionsList.childNodes[index].remove();
             this.viewItemDisposables.deleteAndDispose(this.viewItems[index]);
-            dispose(this.viewItems.splice(index, 1));
+            dispose(this._viewItems.splice(index, 1));
             this.refreshRole();
         }
     }
@@ -318,7 +318,10 @@ class ActionBar extends Disposable {
         if (this.isEmpty()) {
             return;
         }
-        this.viewItems = dispose(this.viewItems);
+        if (!this.isFocused()) {
+            this.focusedItem = undefined;
+        }
+        this._viewItems = dispose(this._viewItems);
         this.viewItemDisposables.clearAndDisposeAll();
         clearNode(this.actionsList);
         this.refreshRole();
@@ -328,6 +331,11 @@ class ActionBar extends Disposable {
     }
     isEmpty() {
         return this.viewItems.length === 0;
+    }
+    isFocused(index) {
+        return index === undefined
+            ? isAncestor(getActiveElement(), this.domNode)
+            : isAncestor(getActiveElement(), this.actionsList.children[index]);
     }
     focus(arg) {
         let selectFirst = false;
@@ -445,7 +453,7 @@ class ActionBar extends Disposable {
         const actionViewItem = this.viewItems[this.focusedItem];
         if (actionViewItem instanceof BaseActionViewItem) {
             const context = (actionViewItem._context === null || actionViewItem._context === undefined) ? event : actionViewItem._context;
-            this.run(actionViewItem._action, context);
+            this.run(actionViewItem.getActionToRun(event), context);
         }
     }
     async run(action, context) {
@@ -453,7 +461,7 @@ class ActionBar extends Disposable {
     }
     dispose() {
         this._context = undefined;
-        this.viewItems = dispose(this.viewItems);
+        this._viewItems = dispose(this._viewItems);
         this.getContainer().remove();
         super.dispose();
     }

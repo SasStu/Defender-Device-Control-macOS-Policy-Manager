@@ -1,4 +1,4 @@
-import { isMacintosh, isLinux, isWindows, isWeb, isEdge, isFirefox, isChrome, isSafari } from '../../../base/common/platform.js';
+import { isMacintosh, isLinux, isWindows, isChromeOS, isWeb, isEdge, isFirefox, isChrome, isSafari } from '../../../base/common/platform.js';
 import { isFalsyOrWhitespace } from '../../../base/common/strings.js';
 import { Scanner } from './scanner.js';
 import { createDecorator } from '../../instantiation/common/instantiation.js';
@@ -14,6 +14,7 @@ CONSTANT_VALUES.set('true', true);
 CONSTANT_VALUES.set('isMac', isMacintosh);
 CONSTANT_VALUES.set('isLinux', isLinux);
 CONSTANT_VALUES.set('isWindows', isWindows);
+CONSTANT_VALUES.set('isChromeOS', isChromeOS);
 CONSTANT_VALUES.set('isWeb', isWeb);
 CONSTANT_VALUES.set('isMacNative', isMacintosh && !isWeb);
 CONSTANT_VALUES.set('isEdge', isEdge);
@@ -24,14 +25,14 @@ const hasOwnProperty = Object.prototype.hasOwnProperty;
 const defaultConfig = {
     regexParsingWithErrorRecovery: true
 };
-const errorEmptyString = localize(1675, "Empty context key expression");
-const hintEmptyString = localize(1676, "Did you forget to write an expression? You can also put 'false' or 'true' to always evaluate to false or true, respectively.");
-const errorNoInAfterNot = localize(1677, "'in' after 'not'.");
-const errorClosingParenthesis = localize(1678, "closing parenthesis ')'");
-const errorUnexpectedToken = localize(1679, "Unexpected token");
-const hintUnexpectedToken = localize(1680, "Did you forget to put && or || before the token?");
-const errorUnexpectedEOF = localize(1681, "Unexpected end of expression");
-const hintUnexpectedEOF = localize(1682, "Did you forget to put a context key?");
+const errorEmptyString = localize(1780, "Empty context key expression");
+const hintEmptyString = localize(1781, "Did you forget to write an expression? You can also put 'false' or 'true' to always evaluate to false or true, respectively.");
+const errorNoInAfterNot = localize(1782, "'in' after 'not'.");
+const errorClosingParenthesis = localize(1783, "closing parenthesis ')'");
+const errorUnexpectedToken = localize(1784, "Unexpected token");
+const hintUnexpectedToken = localize(1785, "Did you forget to put && or || before the token?");
+const errorUnexpectedEOF = localize(1786, "Unexpected end of expression");
+const hintUnexpectedEOF = localize(1787, "Did you forget to put a context key?");
 /**
  * A parser for context key expressions.
  *
@@ -376,7 +377,7 @@ class Parser {
         throw this._errExpectedButGot(message, this._peek());
     }
     _errExpectedButGot(expected, got, additionalInfo) {
-        const message = localize(1683, "Expected: {0}\nReceived: '{1}'.", expected, Scanner.getLexeme(got));
+        const message = localize(1788, "Expected: {0}\nReceived: '{1}'.", expected, Scanner.getLexeme(got));
         const offset = got.offset;
         const lexeme = Scanner.getLexeme(got);
         this._parsingErrors.push({ message, offset, lexeme, additionalInfo });
@@ -434,17 +435,6 @@ class ContextKeyExpr {
         const expr = this._parser.parse(serialized);
         return expr;
     }
-}
-function expressionsAreEqualWithConstantSubstitution(a, b) {
-    const aExpr = a ? a.substituteConstants() : undefined;
-    const bExpr = b ? b.substituteConstants() : undefined;
-    if (!aExpr && !bExpr) {
-        return true;
-    }
-    if (!aExpr || !bExpr) {
-        return false;
-    }
-    return aExpr.equals(bExpr);
 }
 function cmp(a, b) {
     return a.cmp(b);
@@ -637,10 +627,28 @@ class ContextKeyInExpr {
         const item = context.getValue(this.key);
         if (Array.isArray(source)) {
             // eslint-disable-next-line local/code-no-any-casts
-            return source.includes(item);
+            if (source.includes(item)) {
+                return true;
+            }
+            // On Windows, file paths are case-insensitive so file URI
+            // comparisons must be done in a case-insensitive manner.
+            if (isWindows && typeof item === 'string' && item.startsWith('file:///')) {
+                const itemLower = item.toLowerCase();
+                return source.some(s => typeof s === 'string' && s.toLowerCase() === itemLower);
+            }
+            return false;
         }
         if (typeof item === 'string' && typeof source === 'object' && source !== null) {
-            return hasOwnProperty.call(source, item);
+            if (hasOwnProperty.call(source, item)) {
+                return true;
+            }
+            // On Windows, file paths are case-insensitive so file URI
+            // property lookups must be done in a case-insensitive manner.
+            if (isWindows && item.startsWith('file:///')) {
+                const itemLower = item.toLowerCase();
+                return Object.keys(source).some(key => key.toLowerCase() === itemLower);
+            }
+            return false;
         }
         return false;
     }
@@ -1216,26 +1224,40 @@ class ContextKeyAndExpr {
             return expr[0];
         }
         // We must distribute any OR expression because we don't support parens
-        // OR extensions will be at the end (due to sorting rules)
+        // OR extensions sort near the end, but `in` and comparison terms sort after them
         while (expr.length > 1) {
-            const lastElement = expr[expr.length - 1];
-            if (lastElement.type !== 9 /* ContextKeyExprType.Or */) {
+            const orIndex = expr.findLastIndex(e => e.type === 9 /* ContextKeyExprType.Or */);
+            if (orIndex === -1) {
                 break;
             }
-            // pop the last element
-            expr.pop();
+            // take out the last OR element
+            const lastElement = expr.splice(orIndex, 1)[0];
             // pop the second to last element
             const secondToLastElement = expr.pop();
             const isFinished = (expr.length === 0);
             // distribute `lastElement` over `secondToLastElement`
             const resultElement = ContextKeyOrExpr.create(lastElement.expr.map(el => ContextKeyAndExpr.create([el, secondToLastElement], null, extraRedundantCheck)), null, isFinished);
             if (resultElement) {
+                if (resultElement.type === 0 /* ContextKeyExprType.False */) {
+                    // anything && false ==> false
+                    return ContextKeyFalseExpr.INSTANCE;
+                }
                 expr.push(resultElement);
                 expr.sort(cmp);
             }
         }
         if (expr.length === 1) {
             return expr[0];
+        }
+        if (expr.some(e => e.type === 6 /* ContextKeyExprType.And */)) {
+            // a distributed OR that collapsed into a single AND must not stay nested
+            const terms = expr.flatMap(e => e.type === 6 /* ContextKeyExprType.And */ ? e.expr : [e]).sort(cmp);
+            expr.length = 0;
+            for (const term of terms) {
+                if (expr.length === 0 || !expr[expr.length - 1].equals(term)) {
+                    expr.push(term);
+                }
+            }
         }
         // resolve false AND expressions
         if (extraRedundantCheck) {
@@ -1548,4 +1570,4 @@ function getTerminals(node) {
     return [node];
 }
 
-export { ContextKeyAndExpr, ContextKeyDefinedExpr, ContextKeyEqualsExpr, ContextKeyExpr, ContextKeyFalseExpr, ContextKeyGreaterEqualsExpr, ContextKeyGreaterExpr, ContextKeyInExpr, ContextKeyNotEqualsExpr, ContextKeyNotExpr, ContextKeyNotInExpr, ContextKeyNotRegexExpr, ContextKeyOrExpr, ContextKeyRegexExpr, ContextKeySmallerEqualsExpr, ContextKeySmallerExpr, ContextKeyTrueExpr, IContextKeyService, Parser, RawContextKey, expressionsAreEqualWithConstantSubstitution, implies };
+export { ContextKeyAndExpr, ContextKeyDefinedExpr, ContextKeyEqualsExpr, ContextKeyExpr, ContextKeyFalseExpr, ContextKeyGreaterEqualsExpr, ContextKeyGreaterExpr, ContextKeyInExpr, ContextKeyNotEqualsExpr, ContextKeyNotExpr, ContextKeyNotInExpr, ContextKeyNotRegexExpr, ContextKeyOrExpr, ContextKeyRegexExpr, ContextKeySmallerEqualsExpr, ContextKeySmallerExpr, ContextKeyTrueExpr, IContextKeyService, Parser, RawContextKey, implies };

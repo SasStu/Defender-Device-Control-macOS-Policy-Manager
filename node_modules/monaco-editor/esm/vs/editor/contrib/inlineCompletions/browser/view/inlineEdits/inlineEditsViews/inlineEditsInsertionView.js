@@ -4,16 +4,6 @@ import { Disposable } from '../../../../../../../base/common/lifecycle.js';
 import '../../../../../../../base/common/observableInternal/index.js';
 import { IInstantiationService } from '../../../../../../../platform/instantiation/common/instantiation.js';
 import { asCssVariable } from '../../../../../../../platform/theme/common/colorUtils.js';
-import '../../../../../../../platform/theme/common/colors/baseColors.js';
-import '../../../../../../../platform/theme/common/colors/chartsColors.js';
-import { editorBackground } from '../../../../../../../platform/theme/common/colors/editorColors.js';
-import '../../../../../../../platform/theme/common/colors/inputColors.js';
-import '../../../../../../../platform/theme/common/colors/listColors.js';
-import '../../../../../../../platform/theme/common/colors/menuColors.js';
-import '../../../../../../../platform/theme/common/colors/minimapColors.js';
-import '../../../../../../../platform/theme/common/colors/miscColors.js';
-import '../../../../../../../platform/theme/common/colors/quickpickColors.js';
-import '../../../../../../../platform/theme/common/colors/searchColors.js';
 import { observableCodeEditor } from '../../../../../../browser/observableCodeEditor.js';
 import { RenderOptions, renderLines, LineSource } from '../../../../../../browser/widget/diffEditor/components/diffEditorViewZones/renderLines.js';
 import { Rect } from '../../../../../../common/core/2d/rect.js';
@@ -25,8 +15,10 @@ import { ILanguageService } from '../../../../../../common/languages/language.js
 import { TokenArray, LineTokens } from '../../../../../../common/tokens/lineTokens.js';
 import { InlineDecoration } from '../../../../../../common/viewModel/inlineDecorations.js';
 import { GhostText, GhostTextPart } from '../../../model/ghostText.js';
+import { InlineCompletionEditorType } from '../../../model/provideInlineCompletions.js';
 import { GhostTextView } from '../../ghostText/ghostTextView.js';
-import { getModifiedBorderColor, modifiedBackgroundColor } from '../theme.js';
+import { InlineEditClickEvent } from '../inlineEditsViewInterface.js';
+import { getEditorBackgroundColor, INLINE_EDITS_BORDER_RADIUS, getModifiedBorderColor, modifiedBackgroundColor } from '../theme.js';
 import { getPrefixTrim, mapOutFalsy } from '../utils/utils.js';
 import { derived } from '../../../../../../../base/common/observableInternal/observables/derived.js';
 import { observableValue } from '../../../../../../../base/common/observableInternal/observables/observableValue.js';
@@ -44,7 +36,7 @@ var __param = (undefined && undefined.__param) || function (paramIndex, decorato
 const BORDER_WIDTH = 1;
 const WIDGET_SEPARATOR_WIDTH = 1;
 const WIDGET_SEPARATOR_DIFF_EDITOR_WIDTH = 3;
-const BORDER_RADIUS = 4;
+const BORDER_RADIUS = INLINE_EDITS_BORDER_RADIUS;
 let InlineEditsInsertionView = class InlineEditsInsertionView extends Disposable {
     constructor(_editor, _input, _tabAction, instantiationService, _languageService) {
         super();
@@ -69,23 +61,31 @@ let InlineEditsInsertionView = class InlineEditsInsertionView extends Disposable
         });
         this._trimVertically = derived(this, reader => {
             const state = this._state.read(reader);
-            const text = state?.text;
-            if (!text || text.trim() === '') {
-                return { topOffset: 0, bottomOffset: 0, linesTop: 0, linesBottom: 0 };
+            if (!state) {
+                return { topOffset: 0, contentHeight: 0, linesTop: 0, linesBottom: 0 };
             }
-            // Adjust for leading/trailing newlines
+            const text = state.text;
             const lineHeight = this._editor.getLineHeightForPosition(new Position(state.lineNumber, 1));
             const eol = this._editor.getModel().getEOL();
+            const lineCount = text.split(eol).length;
+            // Count leading/trailing blank lines so the overlay can be trimmed to the actual inserted content.
             let linesTop = 0;
             let linesBottom = 0;
-            let i = 0;
-            for (; i < text.length && text.startsWith(eol, i); i += eol.length) {
-                linesTop += 1;
+            if (text.trim() !== '') {
+                let i = 0;
+                for (; i < text.length && text.startsWith(eol, i); i += eol.length) {
+                    linesTop += 1;
+                }
+                for (let j = text.length; j > i && text.endsWith(eol, j); j -= eol.length) {
+                    linesBottom += 1;
+                }
             }
-            for (let j = text.length; j > i && text.endsWith(eol, j); j -= eol.length) {
-                linesBottom += 1;
-            }
-            return { topOffset: linesTop * lineHeight, bottomOffset: linesBottom * lineHeight, linesTop, linesBottom };
+            return {
+                topOffset: linesTop * lineHeight,
+                contentHeight: (lineCount - linesTop - linesBottom) * lineHeight,
+                linesTop,
+                linesBottom,
+            };
         });
         this._maxPrefixTrim = derived(this, reader => {
             const state = this._state.read(reader);
@@ -164,9 +164,13 @@ let InlineEditsInsertionView = class InlineEditsInsertionView extends Disposable
             if (right <= left) {
                 return null;
             }
-            const { topOffset: topTrim, bottomOffset: bottomTrim } = this._trimVertically.read(reader);
+            const { topOffset: topTrim, contentHeight: height } = this._trimVertically.read(reader);
             const scrollTop = this._editorObs.scrollTop.read(reader);
-            const height = this._ghostTextView.height.read(reader) - topTrim - bottomTrim;
+            // Derive the overlay height synchronously from the model (via _trimVertically) rather than the
+            // asynchronously measured ghost text view zone height, which is transiently just a single line while
+            // the view zone is (re)created. Because it uses the same line height and line accounting as the trims,
+            // top/height/bottom stay consistent and height is always positive: leading and trailing blank lines
+            // can never cover every inserted line.
             const top = this._editor.getTopForLineNumber(state.lineNumber) - scrollTop + topTrim;
             const bottom = top + height;
             const overlay = new Rect(left, top, right, bottom);
@@ -187,16 +191,17 @@ let InlineEditsInsertionView = class InlineEditsInsertionView extends Disposable
             // Create an overlay which hides the left hand side of the original overlay when it overflows to the left
             // such that there is a smooth transition at the edge of content left
             const overlayHider = overlayLayoutObs.map(layoutInfo => Rect.fromLeftTopRightBottom(layoutInfo.contentLeft - BORDER_RADIUS - BORDER_WIDTH, layoutInfo.overlay.top, layoutInfo.contentLeft, layoutInfo.overlay.bottom)).read(reader);
-            const separatorWidth = this._input.map(i => i?.inDiffEditor ? WIDGET_SEPARATOR_DIFF_EDITOR_WIDTH : WIDGET_SEPARATOR_WIDTH).read(reader);
-            const overlayRect = overlayLayoutObs.map(l => l.overlay.withMargin(0, BORDER_WIDTH, 0, l.startsAtContentLeft ? 0 : BORDER_WIDTH).intersectHorizontal(new OffsetRange(overlayHider.left, Number.MAX_SAFE_INTEGER)));
+            const separatorWidth = this._input.map(i => i?.editorType === InlineCompletionEditorType.DiffEditor ? WIDGET_SEPARATOR_DIFF_EDITOR_WIDTH : WIDGET_SEPARATOR_WIDTH).read(reader);
+            const overlayRect = overlayLayoutObs.map(l => l.overlay.withMargin(0, BORDER_WIDTH, BORDER_WIDTH, l.startsAtContentLeft ? 0 : BORDER_WIDTH).intersectHorizontal(new OffsetRange(overlayHider.left, Number.MAX_SAFE_INTEGER)));
             const underlayRect = overlayRect.map(rect => rect.withMargin(separatorWidth, separatorWidth));
+            const editorBackground = getEditorBackgroundColor(this._input.read(undefined)?.editorType ?? InlineCompletionEditorType.TextEditor);
             return [
                 n.div({
                     class: 'originalUnderlayInsertion',
                     style: {
                         ...underlayRect.read(reader).toStyles(),
                         borderRadius: BORDER_RADIUS,
-                        border: `${BORDER_WIDTH + separatorWidth}px solid ${asCssVariable(editorBackground)}`,
+                        border: `${BORDER_WIDTH + separatorWidth}px solid ${editorBackground}`,
                         boxSizing: 'border-box',
                     }
                 }),
@@ -214,7 +219,7 @@ let InlineEditsInsertionView = class InlineEditsInsertionView extends Disposable
                     class: 'originalOverlayHiderInsertion',
                     style: {
                         ...overlayHider.toStyles(),
-                        backgroundColor: asCssVariable(editorBackground),
+                        backgroundColor: editorBackground,
                     }
                 })
             ];
@@ -232,18 +237,26 @@ let InlineEditsInsertionView = class InlineEditsInsertionView extends Disposable
             [this._modifiedOverlay],
         ]).keepUpdated(this._store);
         this._editorObs = observableCodeEditor(this._editor);
-        this._ghostTextView = this._register(instantiationService.createInstance(GhostTextView, this._editor, {
-            ghostText: this._ghostText,
-            minReservedLineCount: constObservable(0),
-            targetTextModel: this._editorObs.model.map(model => model ?? undefined),
-            warning: constObservable(undefined),
-            handleInlineCompletionShown: constObservable(() => {
-                // This is a no-op for the insertion view, as it is handled by the InlineEditsView.
-            }),
-        }, observableValue(this, { syntaxHighlightingEnabled: true, extraClasses: ['inline-edit'] }), true, true));
+        this._ghostTextView = this._register(instantiationService.createInstance(GhostTextView, this._editor, derived(reader => {
+            const ghostText = this._ghostText.read(reader);
+            if (!ghostText) {
+                return undefined;
+            }
+            return {
+                ghostText: ghostText,
+                handleInlineCompletionShown: (data) => {
+                    // This is a no-op for the insertion view, as it is handled by the InlineEditsView.
+                },
+                warning: undefined,
+            };
+        }), {
+            extraClasses: ['inline-edit'],
+            isClickable: true,
+            shouldKeepCursorStable: true,
+        }));
         this.isHovered = this._ghostTextView.isHovered;
         this._register(this._ghostTextView.onDidClick((e) => {
-            this._onDidClick.fire(e);
+            this._onDidClick.fire(new InlineEditClickEvent(e));
         }));
         this._register(this._editorObs.createOverlayWidget({
             domNode: this._view.element,

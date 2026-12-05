@@ -35,7 +35,7 @@ import { IsWebContext } from '../../../../platform/contextkey/common/contextkeys
  *--------------------------------------------------------------------------------------------*/
 MenuRegistry.appendMenuItem(MenuId.EditorContext, {
     submenu: MenuId.EditorContextPeek,
-    title: localize(1038, "Peek"),
+    title: localize(1103, "Peek"),
     group: 'navigation',
     order: 100
 });
@@ -204,12 +204,12 @@ class SymbolNavigationAction extends EditorAction2 {
 //#region --- DEFINITION
 class DefinitionAction extends SymbolNavigationAction {
     async _getLocationModel(languageFeaturesService, model, position, token) {
-        return new ReferencesModel(await getDefinitionsAtPosition(languageFeaturesService.definitionProvider, model, position, false, token), localize(1039, 'Definitions'));
+        return new ReferencesModel(await getDefinitionsAtPosition(languageFeaturesService.definitionProvider, model, position, false, token), localize(1104, 'Definitions'));
     }
     _getNoResultFoundMessage(info) {
         return info && info.word
-            ? localize(1040, "No definition found for '{0}'", info.word)
-            : localize(1041, "No definition found");
+            ? localize(1105, "No definition found for '{0}'", info.word)
+            : localize(1106, "No definition found");
     }
     _getAlternativeCommand(editor) {
         return editor.getOption(67 /* EditorOption.gotoLocation */).alternativeDefinitionCommand;
@@ -228,8 +228,8 @@ registerAction2(class GoToDefinitionAction extends DefinitionAction {
         }, {
             id: GoToDefinitionAction.id,
             title: {
-                ...localize2(1065, "Go to Definition"),
-                mnemonicTitle: localize(1042, "Go to &&Definition"),
+                ...localize2(1130, "Go to Definition"),
+                mnemonicTitle: localize(1107, "Go to &&Definition"),
             },
             precondition: EditorContextKeys.hasDefinitionProvider,
             keybinding: [{
@@ -264,7 +264,7 @@ registerAction2(class OpenDefinitionToSideAction extends DefinitionAction {
             muteMessage: false
         }, {
             id: OpenDefinitionToSideAction.id,
-            title: localize2(1066, "Open Definition to the Side"),
+            title: localize2(1131, "Open Definition to the Side"),
             precondition: ContextKeyExpr.and(EditorContextKeys.hasDefinitionProvider, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             keybinding: [{
                     when: EditorContextKeys.editorTextFocus,
@@ -288,7 +288,7 @@ registerAction2(class PeekDefinitionAction extends DefinitionAction {
             muteMessage: false
         }, {
             id: PeekDefinitionAction.id,
-            title: localize2(1067, "Peek Definition"),
+            title: localize2(1132, "Peek Definition"),
             precondition: ContextKeyExpr.and(EditorContextKeys.hasDefinitionProvider, PeekContext.notInPeekEditor, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             keybinding: {
                 when: EditorContextKeys.editorTextFocus,
@@ -309,12 +309,12 @@ registerAction2(class PeekDefinitionAction extends DefinitionAction {
 //#region --- DECLARATION
 class DeclarationAction extends SymbolNavigationAction {
     async _getLocationModel(languageFeaturesService, model, position, token) {
-        return new ReferencesModel(await getDeclarationsAtPosition(languageFeaturesService.declarationProvider, model, position, false, token), localize(1043, 'Declarations'));
+        return new ReferencesModel(await getDeclarationsAtPosition(languageFeaturesService.declarationProvider, model, position, false, token), localize(1108, 'Declarations'));
     }
     _getNoResultFoundMessage(info) {
         return info && info.word
-            ? localize(1044, "No declaration found for '{0}'", info.word)
-            : localize(1045, "No declaration found");
+            ? localize(1109, "No declaration found for '{0}'", info.word)
+            : localize(1110, "No declaration found");
     }
     _getAlternativeCommand(editor) {
         return editor.getOption(67 /* EditorOption.gotoLocation */).alternativeDeclarationCommand;
@@ -333,8 +333,8 @@ registerAction2(class GoToDeclarationAction extends DeclarationAction {
         }, {
             id: GoToDeclarationAction.id,
             title: {
-                ...localize2(1068, "Go to Declaration"),
-                mnemonicTitle: localize(1046, "Go to &&Declaration"),
+                ...localize2(1133, "Go to Declaration"),
+                mnemonicTitle: localize(1111, "Go to &&Declaration"),
             },
             precondition: ContextKeyExpr.and(EditorContextKeys.hasDeclarationProvider, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             menu: [{
@@ -351,8 +351,8 @@ registerAction2(class GoToDeclarationAction extends DeclarationAction {
     }
     _getNoResultFoundMessage(info) {
         return info && info.word
-            ? localize(1047, "No declaration found for '{0}'", info.word)
-            : localize(1048, "No declaration found");
+            ? localize(1112, "No declaration found for '{0}'", info.word)
+            : localize(1113, "No declaration found");
     }
 });
 registerAction2(class PeekDeclarationAction extends DeclarationAction {
@@ -363,7 +363,7 @@ registerAction2(class PeekDeclarationAction extends DeclarationAction {
             muteMessage: false
         }, {
             id: 'editor.action.peekDeclaration',
-            title: localize2(1069, "Peek Declaration"),
+            title: localize2(1134, "Peek Declaration"),
             precondition: ContextKeyExpr.and(EditorContextKeys.hasDeclarationProvider, PeekContext.notInPeekEditor, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             menu: {
                 id: MenuId.EditorContextPeek,
@@ -377,12 +377,12 @@ registerAction2(class PeekDeclarationAction extends DeclarationAction {
 //#region --- TYPE DEFINITION
 class TypeDefinitionAction extends SymbolNavigationAction {
     async _getLocationModel(languageFeaturesService, model, position, token) {
-        return new ReferencesModel(await getTypeDefinitionsAtPosition(languageFeaturesService.typeDefinitionProvider, model, position, false, token), localize(1049, 'Type Definitions'));
+        return new ReferencesModel(await getTypeDefinitionsAtPosition(languageFeaturesService.typeDefinitionProvider, model, position, false, token), localize(1114, 'Type Definitions'));
     }
     _getNoResultFoundMessage(info) {
         return info && info.word
-            ? localize(1050, "No type definition found for '{0}'", info.word)
-            : localize(1051, "No type definition found");
+            ? localize(1115, "No type definition found for '{0}'", info.word)
+            : localize(1116, "No type definition found");
     }
     _getAlternativeCommand(editor) {
         return editor.getOption(67 /* EditorOption.gotoLocation */).alternativeTypeDefinitionCommand;
@@ -401,8 +401,8 @@ registerAction2(class GoToTypeDefinitionAction extends TypeDefinitionAction {
         }, {
             id: GoToTypeDefinitionAction.ID,
             title: {
-                ...localize2(1070, "Go to Type Definition"),
-                mnemonicTitle: localize(1052, "Go to &&Type Definition"),
+                ...localize2(1135, "Go to Type Definition"),
+                mnemonicTitle: localize(1117, "Go to &&Type Definition"),
             },
             precondition: EditorContextKeys.hasTypeDefinitionProvider,
             keybinding: {
@@ -432,7 +432,7 @@ registerAction2(class PeekTypeDefinitionAction extends TypeDefinitionAction {
             muteMessage: false
         }, {
             id: PeekTypeDefinitionAction.ID,
-            title: localize2(1071, "Peek Type Definition"),
+            title: localize2(1136, "Peek Type Definition"),
             precondition: ContextKeyExpr.and(EditorContextKeys.hasTypeDefinitionProvider, PeekContext.notInPeekEditor, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             menu: {
                 id: MenuId.EditorContextPeek,
@@ -446,12 +446,12 @@ registerAction2(class PeekTypeDefinitionAction extends TypeDefinitionAction {
 //#region --- IMPLEMENTATION
 class ImplementationAction extends SymbolNavigationAction {
     async _getLocationModel(languageFeaturesService, model, position, token) {
-        return new ReferencesModel(await getImplementationsAtPosition(languageFeaturesService.implementationProvider, model, position, false, token), localize(1053, 'Implementations'));
+        return new ReferencesModel(await getImplementationsAtPosition(languageFeaturesService.implementationProvider, model, position, false, token), localize(1118, 'Implementations'));
     }
     _getNoResultFoundMessage(info) {
         return info && info.word
-            ? localize(1054, "No implementation found for '{0}'", info.word)
-            : localize(1055, "No implementation found");
+            ? localize(1119, "No implementation found for '{0}'", info.word)
+            : localize(1120, "No implementation found");
     }
     _getAlternativeCommand(editor) {
         return editor.getOption(67 /* EditorOption.gotoLocation */).alternativeImplementationCommand;
@@ -470,8 +470,8 @@ registerAction2(class GoToImplementationAction extends ImplementationAction {
         }, {
             id: GoToImplementationAction.ID,
             title: {
-                ...localize2(1072, "Go to Implementations"),
-                mnemonicTitle: localize(1056, "Go to &&Implementations"),
+                ...localize2(1137, "Go to Implementations"),
+                mnemonicTitle: localize(1121, "Go to &&Implementations"),
             },
             precondition: EditorContextKeys.hasImplementationProvider,
             keybinding: {
@@ -501,7 +501,7 @@ registerAction2(class PeekImplementationAction extends ImplementationAction {
             muteMessage: false
         }, {
             id: PeekImplementationAction.ID,
-            title: localize2(1073, "Peek Implementations"),
+            title: localize2(1138, "Peek Implementations"),
             precondition: ContextKeyExpr.and(EditorContextKeys.hasImplementationProvider, PeekContext.notInPeekEditor, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             keybinding: {
                 when: EditorContextKeys.editorTextFocus,
@@ -521,8 +521,8 @@ registerAction2(class PeekImplementationAction extends ImplementationAction {
 class ReferencesAction extends SymbolNavigationAction {
     _getNoResultFoundMessage(info) {
         return info
-            ? localize(1057, "No references found for '{0}'", info.word)
-            : localize(1058, "No references found");
+            ? localize(1122, "No references found for '{0}'", info.word)
+            : localize(1123, "No references found");
     }
     _getAlternativeCommand(editor) {
         return editor.getOption(67 /* EditorOption.gotoLocation */).alternativeReferenceCommand;
@@ -540,8 +540,8 @@ registerAction2(class GoToReferencesAction extends ReferencesAction {
         }, {
             id: 'editor.action.goToReferences',
             title: {
-                ...localize2(1074, "Go to References"),
-                mnemonicTitle: localize(1059, "Go to &&References"),
+                ...localize2(1139, "Go to References"),
+                mnemonicTitle: localize(1124, "Go to &&References"),
             },
             precondition: ContextKeyExpr.and(EditorContextKeys.hasReferenceProvider, PeekContext.notInPeekEditor, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             keybinding: {
@@ -562,7 +562,7 @@ registerAction2(class GoToReferencesAction extends ReferencesAction {
         });
     }
     async _getLocationModel(languageFeaturesService, model, position, token) {
-        return new ReferencesModel(await getReferencesAtPosition(languageFeaturesService.referenceProvider, model, position, true, false, token), localize(1060, 'References'));
+        return new ReferencesModel(await getReferencesAtPosition(languageFeaturesService.referenceProvider, model, position, true, false, token), localize(1125, 'References'));
     }
 });
 registerAction2(class PeekReferencesAction extends ReferencesAction {
@@ -573,7 +573,7 @@ registerAction2(class PeekReferencesAction extends ReferencesAction {
             muteMessage: false
         }, {
             id: 'editor.action.referenceSearch.trigger',
-            title: localize2(1075, "Peek References"),
+            title: localize2(1140, "Peek References"),
             precondition: ContextKeyExpr.and(EditorContextKeys.hasReferenceProvider, PeekContext.notInPeekEditor, EditorContextKeys.isInEmbeddedEditor.toNegated()),
             menu: {
                 id: MenuId.EditorContextPeek,
@@ -583,7 +583,7 @@ registerAction2(class PeekReferencesAction extends ReferencesAction {
         });
     }
     async _getLocationModel(languageFeaturesService, model, position, token) {
-        return new ReferencesModel(await getReferencesAtPosition(languageFeaturesService.referenceProvider, model, position, false, false, token), localize(1061, 'References'));
+        return new ReferencesModel(await getReferencesAtPosition(languageFeaturesService.referenceProvider, model, position, false, false, token), localize(1126, 'References'));
     }
 });
 //#endregion
@@ -592,17 +592,17 @@ class GenericGoToLocationAction extends SymbolNavigationAction {
     constructor(config, _references, _gotoMultipleBehaviour) {
         super(config, {
             id: 'editor.action.goToLocation',
-            title: localize2(1076, "Go to Any Symbol"),
+            title: localize2(1141, "Go to Any Symbol"),
             precondition: ContextKeyExpr.and(PeekContext.notInPeekEditor, EditorContextKeys.isInEmbeddedEditor.toNegated()),
         });
         this._references = _references;
         this._gotoMultipleBehaviour = _gotoMultipleBehaviour;
     }
     async _getLocationModel(languageFeaturesService, _model, _position, _token) {
-        return new ReferencesModel(this._references, localize(1062, 'Locations'));
+        return new ReferencesModel(this._references, localize(1127, 'Locations'));
     }
     _getNoResultFoundMessage(info) {
-        return info && localize(1063, "No results for '{0}'", info.word) || '';
+        return info && localize(1128, "No results for '{0}'", info.word) || '';
     }
     _getGoToPreference(editor) {
         return this._gotoMultipleBehaviour ?? editor.getOption(67 /* EditorOption.gotoLocation */).multipleReferences;
@@ -681,7 +681,7 @@ CommandsRegistry.registerCommand({
             if (!controller) {
                 return undefined;
             }
-            const references = createCancelablePromise(token => getReferencesAtPosition(languageFeaturesService.referenceProvider, control.getModel(), Position.lift(position), false, false, token).then(references => new ReferencesModel(references, localize(1064, 'References'))));
+            const references = createCancelablePromise(token => getReferencesAtPosition(languageFeaturesService.referenceProvider, control.getModel(), Position.lift(position), false, false, token).then(references => new ReferencesModel(references, localize(1129, 'References'))));
             const range = new Range(position.lineNumber, position.column, position.lineNumber, position.column);
             return Promise.resolve(controller.toggleWidget(range, references, false));
         });

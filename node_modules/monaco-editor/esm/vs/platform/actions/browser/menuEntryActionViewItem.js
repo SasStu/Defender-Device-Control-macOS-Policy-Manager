@@ -3,16 +3,18 @@ import { ModifierKeyEmitter, addDisposableListener, prepend, $, append, EventTyp
 import { StandardKeyboardEvent } from '../../../base/browser/keyboardEvent.js';
 import { ActionViewItem, BaseActionViewItem, SelectActionViewItem } from '../../../base/browser/ui/actionbar/actionViewItems.js';
 import { DropdownMenuActionViewItem } from '../../../base/browser/ui/dropdown/dropdownActionViewItem.js';
+import { SeparatorSelectOption } from '../../../base/browser/ui/selectBox/selectBox.js';
 import { ActionRunner, Separator, SubmenuAction } from '../../../base/common/actions.js';
 import { UILabelProvider } from '../../../base/common/keybindingLabels.js';
 import { MutableDisposable, toDisposable, combinedDisposable, DisposableStore } from '../../../base/common/lifecycle.js';
-import { OS, isWindows, isLinux } from '../../../base/common/platform.js';
+import { OS } from '../../../base/common/platform.js';
 import { ThemeIcon } from '../../../base/common/themables.js';
 import { assertType } from '../../../base/common/types.js';
 import { localize } from '../../../nls.js';
 import { IAccessibilityService } from '../../accessibility/common/accessibility.js';
 import { isICommandActionToggleInfo } from '../../action/common/action.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
+import { ICommandService } from '../../commands/common/commands.js';
 import { IContextKeyService } from '../../contextkey/common/contextkey.js';
 import { IContextMenuService, IContextViewService } from '../../contextview/browser/contextView.js';
 import { IInstantiationService } from '../../instantiation/common/instantiation.js';
@@ -23,6 +25,7 @@ import { defaultSelectBoxStyles } from '../../theme/browser/defaultStyles.js';
 import { asCssVariable } from '../../theme/common/colorUtils.js';
 import '../../theme/common/colors/baseColors.js';
 import '../../theme/common/colors/chartsColors.js';
+import '../../theme/common/colors/confettiColors.js';
 import '../../theme/common/colors/editorColors.js';
 import { selectBorder } from '../../theme/common/colors/inputColors.js';
 import '../../theme/common/colors/listColors.js';
@@ -31,6 +34,7 @@ import '../../theme/common/colors/minimapColors.js';
 import '../../theme/common/colors/miscColors.js';
 import '../../theme/common/colors/quickpickColors.js';
 import '../../theme/common/colors/searchColors.js';
+import { captureAnimationTarget, triggerClickAnimation } from '../../../base/browser/ui/animations/animations.js';
 import { isDark } from '../../theme/common/theme.js';
 import { IThemeService } from '../../theme/common/themeService.js';
 import { hasNativeContextMenu } from '../../window/common/window.js';
@@ -56,9 +60,7 @@ function getFlatContextMenuActions(groups, primaryGroup) {
     return target;
 }
 function getContextMenuActionsImpl(groups, target, primaryGroup) {
-    const modifierKeyEmitter = ModifierKeyEmitter.getInstance();
-    const useAlternativeActions = modifierKeyEmitter.keyStatus.altKey || ((isWindows || isLinux) && modifierKeyEmitter.keyStatus.shiftKey);
-    fillInActions(groups, target, useAlternativeActions, actionGroup => actionGroup === 'navigation');
+    fillInActions(groups, target, actionGroup => actionGroup === 'navigation');
 }
 function getActionBarActions(groups, primaryGroup, shouldInlineSubmenu, useSeparatorsInPrimaryActions) {
     const target = { primary: [], secondary: [] };
@@ -72,10 +74,9 @@ function getFlatActionBarActions(groups, primaryGroup, shouldInlineSubmenu, useS
 }
 function fillInActionBarActions(groups, target, primaryGroup, shouldInlineSubmenu, useSeparatorsInPrimaryActions) {
     const isPrimaryAction = typeof primaryGroup === 'string' ? (actionGroup) => actionGroup === primaryGroup : primaryGroup;
-    // Action bars handle alternative actions on their own so the alternative actions should be ignored
-    fillInActions(groups, target, false, isPrimaryAction, shouldInlineSubmenu, useSeparatorsInPrimaryActions);
+    fillInActions(groups, target, isPrimaryAction, shouldInlineSubmenu, useSeparatorsInPrimaryActions);
 }
-function fillInActions(groups, target, useAlternativeActions, isPrimaryAction = actionGroup => actionGroup === 'navigation', shouldInlineSubmenu = () => false, useSeparatorsInPrimaryActions = false) {
+function fillInActions(groups, target, isPrimaryAction = actionGroup => actionGroup === 'navigation', shouldInlineSubmenu = () => false, useSeparatorsInPrimaryActions = false) {
     let primaryBucket;
     let secondaryBucket;
     if (Array.isArray(target)) {
@@ -101,10 +102,7 @@ function fillInActions(groups, target, useAlternativeActions, isPrimaryAction = 
                 target.push(new Separator());
             }
         }
-        for (let action of actions) {
-            if (useAlternativeActions) {
-                action = action instanceof MenuItemAction && action.alt ? action.alt : action;
-            }
+        for (const action of actions) {
             const newLen = target.push(action);
             // keep submenu info for later inlining
             if (action instanceof SubmenuAction) {
@@ -144,14 +142,34 @@ let MenuEntryActionViewItem = class MenuEntryActionViewItem extends ActionViewIt
     get _commandAction() {
         return this._wantsAltCommand && this._menuItemAction.alt || this._menuItemAction;
     }
+    get onClickAnimation() {
+        return this._options?.onClickAnimation;
+    }
     async onClick(event) {
         event.preventDefault();
         event.stopPropagation();
+        const commandAction = this._commandAction;
+        let actionError;
+        const actionRunnerListener = this.actionRunner.onDidRun(event => {
+            if (event.action === commandAction) {
+                actionError = event.error;
+            }
+        });
         try {
-            await this.actionRunner.run(this._commandAction, this._context);
+            const animationTarget = this.onClickAnimation && this.element ? captureAnimationTarget(this.element) : undefined;
+            const context = this._context;
+            await this.actionRunner.run(commandAction, context);
+            if (!actionError && this.onClickAnimation && animationTarget && !this._accessibilityService.isMotionReduced() && (this._options?.shouldTriggerClickAnimation?.(context) ?? true)) {
+                const icon = this._menuItemAction.item.icon;
+                triggerClickAnimation(animationTarget, this.onClickAnimation, ThemeIcon.isThemeIcon(icon) ? icon : undefined);
+                this._options?.onDidTriggerClickAnimation?.();
+            }
         }
         catch (err) {
             this._notificationService.error(err);
+        }
+        finally {
+            actionRunnerListener.dispose();
         }
     }
     render(container) {
@@ -191,20 +209,12 @@ let MenuEntryActionViewItem = class MenuEntryActionViewItem extends ActionViewIt
         }
     }
     getTooltip() {
-        const keybinding = this._keybindingService.lookupKeybinding(this._commandAction.id, this._contextKeyService);
-        const keybindingLabel = keybinding && keybinding.getLabel();
         const tooltip = this._commandAction.tooltip || this._commandAction.label;
-        let title = keybindingLabel
-            ? localize(1644, "{0} ({1})", tooltip, keybindingLabel)
-            : tooltip;
+        let title = this._keybindingService.appendKeybinding(tooltip, this._commandAction.id, this._contextKeyService);
         if (!this._wantsAltCommand && this._menuItemAction.alt?.enabled) {
             const altTooltip = this._menuItemAction.alt.tooltip || this._menuItemAction.alt.label;
-            const altKeybinding = this._keybindingService.lookupKeybinding(this._menuItemAction.alt.id, this._contextKeyService);
-            const altKeybindingLabel = altKeybinding && altKeybinding.getLabel();
-            const altTitleSection = altKeybindingLabel
-                ? localize(1645, "{0} ({1})", altTooltip, altKeybindingLabel)
-                : altTooltip;
-            title = localize(1646, "{0}\n[{1}] {2}", title, UILabelProvider.modifierLabels[OS].altKey, altTitleSection);
+            const altTitleSection = this._keybindingService.appendKeybinding(altTooltip, this._menuItemAction.alt.id, this._contextKeyService);
+            title = localize(1735, "{0}\n[{1}] {2}", title, UILabelProvider.modifierLabels[OS].altKey, altTitleSection);
         }
         return title;
     }
@@ -278,10 +288,10 @@ class TextOnlyMenuEntryActionViewItem extends MenuEntryActionViewItem {
         if (this.label) {
             const kb2 = TextOnlyMenuEntryActionViewItem._symbolPrintEnter(kb);
             if (this._options?.conversational) {
-                this.label.textContent = localize(1647, '{1} to {0}', this._action.label, kb2);
+                this.label.textContent = localize(1736, '{1} to {0}', this._action.label, kb2);
             }
             else {
-                this.label.textContent = localize(1648, '{0} ({1})', this._action.label, kb2);
+                this.label.textContent = localize(1737, '{0} ({1})', this._action.label, kb2);
             }
         }
     }
@@ -333,7 +343,7 @@ SubmenuEntryActionViewItem = __decorate([
     __param(4, IThemeService)
 ], SubmenuEntryActionViewItem);
 let DropdownWithDefaultActionViewItem = class DropdownWithDefaultActionViewItem extends BaseActionViewItem {
-    constructor(submenuAction, options, _keybindingService, _notificationService, _contextMenuService, _menuService, _instaService, _storageService) {
+    constructor(submenuAction, options, _keybindingService, _notificationService, _contextMenuService, _menuService, _instaService, _storageService, _commandService) {
         super(null, submenuAction);
         this._keybindingService = _keybindingService;
         this._notificationService = _notificationService;
@@ -341,20 +351,22 @@ let DropdownWithDefaultActionViewItem = class DropdownWithDefaultActionViewItem 
         this._menuService = _menuService;
         this._instaService = _instaService;
         this._storageService = _storageService;
+        this._commandService = _commandService;
         this._defaultActionDisposables = this._register(new DisposableStore());
         this._container = null;
+        this._primaryActionListener = this._register(new MutableDisposable());
         this._options = options;
         this._storageKey = `${submenuAction.item.submenu.id}_lastActionId`;
         // determine default action
         let defaultAction;
         const defaultActionId = options?.togglePrimaryAction ? _storageService.get(this._storageKey, 1 /* StorageScope.WORKSPACE */) : undefined;
         if (defaultActionId) {
-            defaultAction = submenuAction.actions.find(a => defaultActionId === a.id);
+            defaultAction = submenuAction.actions.find(a => defaultActionId === a.id && this._canBePrimaryAction(a));
         }
         if (!defaultAction) {
-            defaultAction = submenuAction.actions[0];
+            defaultAction = submenuAction.actions.find(action => this._canBePrimaryAction(action)) ?? submenuAction.actions[0];
         }
-        this._defaultAction = this._defaultActionDisposables.add(this._instaService.createInstance(MenuEntryActionViewItem, defaultAction, { keybinding: this._getDefaultActionKeybindingLabel(defaultAction) }));
+        this._defaultAction = this._defaultActionDisposables.add(this._instaService.createInstance(MenuEntryActionViewItem, defaultAction, { keybinding: this._getDefaultActionKeybindingLabel(defaultAction), hoverDelegate: options?.hoverDelegate }));
         const dropdownOptions = {
             keybindingProvider: action => this._keybindingService.lookupKeybinding(action.id),
             ...options,
@@ -362,21 +374,45 @@ let DropdownWithDefaultActionViewItem = class DropdownWithDefaultActionViewItem 
             classNames: options?.classNames ?? ['codicon', 'codicon-chevron-down'],
             actionRunner: options?.actionRunner ?? this._register(new ActionRunner()),
         };
-        this._dropdown = this._register(new DropdownMenuActionViewItem(submenuAction, submenuAction.actions, this._contextMenuService, dropdownOptions));
+        // Resolved when the dropdown opens, so that it omits the current primary action.
+        const dropdownActions = options?.excludePrimaryActionFromDropdown
+            ? { getActions: () => Separator.clean(submenuAction.actions.filter(action => action.id !== this._defaultAction.action.id)) }
+            : submenuAction.actions;
+        this._dropdown = this._register(new DropdownMenuActionViewItem(submenuAction, dropdownActions, this._contextMenuService, dropdownOptions));
         if (options?.togglePrimaryAction) {
-            this._register(this._dropdown.actionRunner.onDidRun((e) => {
+            this.registerTogglePrimaryActionListener();
+        }
+    }
+    registerTogglePrimaryActionListener() {
+        this._primaryActionListener.value = this._options?.primaryActionIds?.length
+            ? this._commandService.onDidExecuteCommand(event => {
+                const action = this._action.actions.find(action => action.id === event.commandId);
+                if (action instanceof MenuItemAction && this._canBePrimaryAction(action)) {
+                    this.update(action);
+                }
+            })
+            // Update before the action is awaited: long-running actions can change context and
+            // make toolbars dispose this item before `onDidRun` fires, losing the selection.
+            : this._dropdown.actionRunner.onWillRun((e) => {
                 if (e.action instanceof MenuItemAction) {
                     this.update(e.action);
                 }
-            }));
-        }
+            });
     }
     update(lastAction) {
+        if (!this._canBePrimaryAction(lastAction)) {
+            return;
+        }
         if (this._options?.togglePrimaryAction) {
-            this._storageService.store(this._storageKey, lastAction.id, 1 /* StorageScope.WORKSPACE */, 1 /* StorageTarget.MACHINE */);
+            if (this._storageService.get(this._storageKey, 1 /* StorageScope.WORKSPACE */) !== lastAction.id) {
+                this._storageService.store(this._storageKey, lastAction.id, 1 /* StorageScope.WORKSPACE */, 1 /* StorageTarget.MACHINE */);
+            }
+        }
+        if (this._defaultAction.action.id === lastAction.id) {
+            return;
         }
         this._defaultActionDisposables.clear();
-        this._defaultAction = this._defaultActionDisposables.add(this._instaService.createInstance(MenuEntryActionViewItem, lastAction, { keybinding: this._getDefaultActionKeybindingLabel(lastAction) }));
+        this._defaultAction = this._defaultActionDisposables.add(this._instaService.createInstance(MenuEntryActionViewItem, lastAction, { keybinding: this._getDefaultActionKeybindingLabel(lastAction), hoverDelegate: this._options?.hoverDelegate }));
         this._defaultAction.actionRunner = this._defaultActionDisposables.add(new class extends ActionRunner {
             async runAction(action, context) {
                 await action.run(undefined);
@@ -384,7 +420,15 @@ let DropdownWithDefaultActionViewItem = class DropdownWithDefaultActionViewItem 
         }());
         if (this._container) {
             this._defaultAction.render(prepend(this._container, $('.action-container')));
+            this._updatePrimaryChecked();
         }
+    }
+    /** Shows the toggled state of the primary action across the whole split button. */
+    _updatePrimaryChecked() {
+        this._container?.classList.toggle('primary-checked', !!this._defaultAction.action.checked);
+    }
+    _canBePrimaryAction(action) {
+        return !this._options?.primaryActionIds?.length || this._options.primaryActionIds.includes(action.id);
     }
     _getDefaultActionKeybindingLabel(defaultAction) {
         let defaultActionKeybinding;
@@ -404,7 +448,10 @@ let DropdownWithDefaultActionViewItem = class DropdownWithDefaultActionViewItem 
     set actionRunner(actionRunner) {
         super.actionRunner = actionRunner;
         this._defaultAction.actionRunner = actionRunner;
-        this._dropdown.actionRunner = actionRunner;
+        // Without an allowlist, retain the private runner so only dropdown executions become primary.
+        if (!this._options?.togglePrimaryAction || this._options.primaryActionIds?.length) {
+            this._dropdown.actionRunner = actionRunner;
+        }
     }
     get actionRunner() {
         return super.actionRunner;
@@ -415,6 +462,7 @@ let DropdownWithDefaultActionViewItem = class DropdownWithDefaultActionViewItem 
         this._container.classList.add('monaco-dropdown-with-default');
         const primaryContainer = $('.action-container');
         this._defaultAction.render(append(this._container, primaryContainer));
+        this._updatePrimaryChecked();
         this._register(addDisposableListener(primaryContainer, EventType.KEY_DOWN, (e) => {
             const event = new StandardKeyboardEvent(e);
             if (event.equals(17 /* KeyCode.RightArrow */)) {
@@ -465,14 +513,12 @@ DropdownWithDefaultActionViewItem = __decorate([
     __param(4, IContextMenuService),
     __param(5, IMenuService),
     __param(6, IInstantiationService),
-    __param(7, IStorageService)
+    __param(7, IStorageService),
+    __param(8, ICommandService)
 ], DropdownWithDefaultActionViewItem);
 let SubmenuEntrySelectActionViewItem = class SubmenuEntrySelectActionViewItem extends SelectActionViewItem {
     constructor(action, contextViewService, configurationService) {
-        super(null, action, action.actions.map(a => ({
-            text: a.id === Separator.ID ? '\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500\u2500' : a.label,
-            isDisabled: !a.enabled,
-        })), 0, contextViewService, defaultSelectBoxStyles, { ariaLabel: action.tooltip, optionsAsChildren: true, useCustomDrawn: !hasNativeContextMenu(configurationService) });
+        super(null, action, action.actions.map(a => (a.id === Separator.ID ? SeparatorSelectOption : { text: a.label, isDisabled: !a.enabled, })), 0, contextViewService, defaultSelectBoxStyles, { ariaLabel: action.tooltip || action.label, optionsAsChildren: true, useCustomDrawn: !hasNativeContextMenu(configurationService) });
         this.select(Math.max(0, action.actions.findIndex(a => a.checked)));
     }
     render(container) {
@@ -502,9 +548,12 @@ function createActionViewItem(instaService, action, options) {
             return instaService.createInstance(SubmenuEntrySelectActionViewItem, action);
         }
         else if (action.item.isSplitButton) {
+            const splitButton = typeof action.item.isSplitButton !== 'boolean' ? action.item.isSplitButton : undefined;
             return instaService.createInstance(DropdownWithDefaultActionViewItem, action, {
                 ...options,
-                togglePrimaryAction: typeof action.item.isSplitButton !== 'boolean' ? action.item.isSplitButton.togglePrimaryAction : false,
+                togglePrimaryAction: splitButton?.togglePrimaryAction ?? false,
+                primaryActionIds: splitButton?.primaryActionIds,
+                excludePrimaryActionFromDropdown: splitButton?.excludePrimaryActionFromDropdown ?? false,
             });
         }
         else {

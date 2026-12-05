@@ -32,6 +32,7 @@ import { IHoverService, WorkbenchHoverDelegate } from '../../../platform/hover/b
 import { setBaseLayerHoverDelegate } from '../../../base/browser/ui/hover/hoverDelegate2.js';
 import { IMarkdownRendererService } from '../../../platform/markdown/browser/markdownRenderer.js';
 import { EditorMarkdownCodeBlockRenderer } from '../../browser/widget/markdownRenderer/browser/editorMarkdownCodeBlockRenderer.js';
+import { IUserInteractionService } from '../../../platform/userInteraction/browser/userInteractionService.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -63,13 +64,24 @@ function createAriaDomNode(parent) {
     setARIAContainer(parent || mainWindow.document.body);
 }
 /**
+ * Markdown in the standalone editor often shows untrusted content, so remote images in it are opt-in.
+ * Applies that default, also when `markdownImages` or its `allowedOrigins` are reset to `undefined`.
+ * Updates that don't mention `markdownImages` keep the current value.
+ */
+function applyStandaloneMarkdownImagesDefault(options, isUpdate = false) {
+    if (isUpdate && !Object.prototype.hasOwnProperty.call(options, 'markdownImages')) {
+        return options;
+    }
+    return { ...options, markdownImages: { ...options.markdownImages, allowedOrigins: options.markdownImages?.allowedOrigins ?? [] } };
+}
+/**
  * A code editor to be used both by the standalone editor and the standalone diff editor.
  */
 let StandaloneCodeEditor = class StandaloneCodeEditor extends CodeEditorWidget {
-    constructor(domElement, _options, instantiationService, codeEditorService, commandService, contextKeyService, hoverService, keybindingService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService, markdownRendererService) {
-        const options = { ..._options };
+    constructor(domElement, _options, instantiationService, codeEditorService, commandService, contextKeyService, hoverService, keybindingService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService, markdownRendererService, userInteractionService) {
+        const options = applyStandaloneMarkdownImagesDefault({ ..._options });
         options.ariaLabel = options.ariaLabel || StandaloneCodeEditorNLS.editorViewAccessibleLabel;
-        super(domElement, options, {}, instantiationService, codeEditorService, commandService, contextKeyService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService);
+        super(domElement, options, {}, instantiationService, codeEditorService, commandService, contextKeyService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService, userInteractionService);
         if (keybindingService instanceof StandaloneKeybindingService) {
             this._standaloneKeybindingService = keybindingService;
         }
@@ -80,6 +92,9 @@ let StandaloneCodeEditor = class StandaloneCodeEditor extends CodeEditorWidget {
         setHoverDelegateFactory((placement, enableInstantHover) => instantiationService.createInstance(WorkbenchHoverDelegate, placement, { instantHover: enableInstantHover }, {}));
         setBaseLayerHoverDelegate(hoverService);
         markdownRendererService.setDefaultCodeBlockRenderer(instantiationService.createInstance(EditorMarkdownCodeBlockRenderer));
+    }
+    updateOptions(newOptions) {
+        super.updateOptions(newOptions && applyStandaloneMarkdownImagesDefault(newOptions, true));
     }
     addCommand(keybinding, handler, context) {
         if (!this._standaloneKeybindingService) {
@@ -174,10 +189,11 @@ StandaloneCodeEditor = __decorate([
     __param(10, IAccessibilityService),
     __param(11, ILanguageConfigurationService),
     __param(12, ILanguageFeaturesService),
-    __param(13, IMarkdownRendererService)
+    __param(13, IMarkdownRendererService),
+    __param(14, IUserInteractionService)
 ], StandaloneCodeEditor);
 let StandaloneEditor = class StandaloneEditor extends StandaloneCodeEditor {
-    constructor(domElement, _options, instantiationService, codeEditorService, commandService, contextKeyService, hoverService, keybindingService, themeService, notificationService, configurationService, accessibilityService, modelService, languageService, languageConfigurationService, languageFeaturesService, markdownRendererService) {
+    constructor(domElement, _options, instantiationService, codeEditorService, commandService, contextKeyService, hoverService, keybindingService, themeService, notificationService, configurationService, accessibilityService, modelService, languageService, languageConfigurationService, languageFeaturesService, markdownRendererService, userInteractionService) {
         const options = { ..._options };
         updateConfigurationService(configurationService, options, false);
         const themeDomRegistration = themeService.registerEditorContainer(domElement);
@@ -189,7 +205,7 @@ let StandaloneEditor = class StandaloneEditor extends StandaloneCodeEditor {
         }
         const _model = options.model;
         delete options.model;
-        super(domElement, options, instantiationService, codeEditorService, commandService, contextKeyService, hoverService, keybindingService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService, markdownRendererService);
+        super(domElement, options, instantiationService, codeEditorService, commandService, contextKeyService, hoverService, keybindingService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService, markdownRendererService, userInteractionService);
         this._configurationService = configurationService;
         this._standaloneThemeService = themeService;
         this._register(themeDomRegistration);
@@ -211,9 +227,6 @@ let StandaloneEditor = class StandaloneEditor extends StandaloneCodeEditor {
             };
             this._onDidChangeModel.fire(e);
         }
-    }
-    dispose() {
-        super.dispose();
     }
     updateOptions(newOptions) {
         updateConfigurationService(this._configurationService, newOptions, false);
@@ -248,7 +261,8 @@ StandaloneEditor = __decorate([
     __param(13, ILanguageService),
     __param(14, ILanguageConfigurationService),
     __param(15, ILanguageFeaturesService),
-    __param(16, IMarkdownRendererService)
+    __param(16, IMarkdownRendererService),
+    __param(17, IUserInteractionService)
 ], StandaloneEditor);
 let StandaloneDiffEditor2 = class StandaloneDiffEditor2 extends DiffEditorWidget {
     constructor(domElement, _options, instantiationService, contextKeyService, codeEditorService, themeService, notificationService, configurationService, contextMenuService, editorProgressService, clipboardService, accessibilitySignalService) {
@@ -265,9 +279,6 @@ let StandaloneDiffEditor2 = class StandaloneDiffEditor2 extends DiffEditorWidget
         this._configurationService = configurationService;
         this._standaloneThemeService = themeService;
         this._register(themeDomRegistration);
-    }
-    dispose() {
-        super.dispose();
     }
     updateOptions(newOptions) {
         updateConfigurationService(this._configurationService, newOptions, true);
@@ -332,4 +343,4 @@ function doCreateModel(modelService, value, languageSelection, uri) {
     return modelService.createModel(value, languageSelection, uri);
 }
 
-export { StandaloneCodeEditor, StandaloneDiffEditor2, StandaloneEditor, createTextModel };
+export { StandaloneCodeEditor, StandaloneDiffEditor2, StandaloneEditor, applyStandaloneMarkdownImagesDefault, createTextModel };

@@ -35,6 +35,7 @@ class SuggestInlineCompletion {
         this.command = command;
         this.gutterMenuLinkAction = gutterMenuLinkAction;
         this.completion = completion;
+        this.doNotLog = true;
     }
 }
 let InlineCompletionResults = class InlineCompletionResults extends RefCountedDisposable {
@@ -107,7 +108,7 @@ let SuggestInlineCompletions = class SuggestInlineCompletions extends Disposable
         if (!editor) {
             return;
         }
-        const config = editor.getOption(102 /* EditorOption.quickSuggestions */);
+        const config = editor.getOption(104 /* EditorOption.quickSuggestions */);
         if (QuickSuggestionsOptions.isAllOff(config)) {
             // quick suggest is off (for this model/language)
             return;
@@ -156,7 +157,7 @@ let SuggestInlineCompletions = class SuggestInlineCompletions extends Disposable
             if (completions.needsClipboard) {
                 clipboardText = await this._clipboardService.readText();
             }
-            const completionModel = new CompletionModel(completions.items, position.column, new LineContext(leadingLineContents, 0), WordDistance.None, editor.getOption(134 /* EditorOption.suggest */), editor.getOption(128 /* EditorOption.snippetSuggestions */), { boostFullMatch: false, firstMatchCanBeWeak: false }, clipboardText);
+            const completionModel = new CompletionModel(completions.items, position.column, new LineContext(leadingLineContents, 0), WordDistance.None, editor.getOption(137 /* EditorOption.suggest */), editor.getOption(131 /* EditorOption.snippetSuggestions */), { boostFullMatch: false, firstMatchCanBeWeak: false }, clipboardText);
             result = new InlineCompletionResults(model, position.lineNumber, wordInfo, completionModel, completions, this._suggestMemoryService);
         }
         this._lastResult = result;

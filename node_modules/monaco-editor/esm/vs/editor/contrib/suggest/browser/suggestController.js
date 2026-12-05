@@ -3,9 +3,7 @@ import { isNonEmptyArray } from '../../../../base/common/arrays.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { onUnexpectedExternalError, onUnexpectedError } from '../../../../base/common/errors.js';
 import { Emitter, Event } from '../../../../base/common/event.js';
-import { KeyCodeChord } from '../../../../base/common/keybindings.js';
 import { MutableDisposable, DisposableStore, toDisposable, dispose } from '../../../../base/common/lifecycle.js';
-import { isMacintosh } from '../../../../base/common/platform.js';
 import { StopWatch } from '../../../../base/common/stopwatch.js';
 import { assertType, isObject } from '../../../../base/common/types.js';
 import { StableEditorScrollState } from '../../../browser/stableEditorScroll.js';
@@ -127,8 +125,8 @@ let SuggestController = class SuggestController {
         });
         // context key: update insert/replace mode
         const ctxInsertMode = Context.InsertMode.bindTo(_contextKeyService);
-        ctxInsertMode.set(editor.getOption(134 /* EditorOption.suggest */).insertMode);
-        this._toDispose.add(this.model.onDidTrigger(() => ctxInsertMode.set(editor.getOption(134 /* EditorOption.suggest */).insertMode)));
+        ctxInsertMode.set(editor.getOption(137 /* EditorOption.suggest */).insertMode);
+        this._toDispose.add(this.model.onDidTrigger(() => ctxInsertMode.set(editor.getOption(137 /* EditorOption.suggest */).insertMode)));
         this.widget = this._toDispose.add(new WindowIdleValue(getWindow(editor.getDomNode()), () => {
             const widget = this._instantiationService.createInstance(SuggestWidget, this.editor);
             this._toDispose.add(widget);
@@ -170,17 +168,6 @@ let SuggestController = class SuggestController {
                 // (ctx: canResolve)
                 ctxCanResolve.set(Boolean(item.provider.resolveCompletionItem) || Boolean(item.completion.documentation) || item.completion.detail !== item.completion.label);
             }));
-            this._toDispose.add(widget.onDetailsKeyDown(e => {
-                // cmd + c on macOS, ctrl + c on Win / Linux
-                if (e.toKeyCodeChord().equals(new KeyCodeChord(true, false, false, false, 33 /* KeyCode.KeyC */)) ||
-                    (isMacintosh && e.toKeyCodeChord().equals(new KeyCodeChord(false, false, false, true, 33 /* KeyCode.KeyC */)))) {
-                    e.stopPropagation();
-                    return;
-                }
-                if (!e.toKeyCodeChord().isModifierKey()) {
-                    this.editor.focus();
-                }
-            }));
             if (this._wantsForceRenderingAbove) {
                 widget.forceRenderingAbove();
             }
@@ -221,7 +208,7 @@ let SuggestController = class SuggestController {
             let noFocus = false;
             if (e.triggerOptions.auto) {
                 // don't "focus" item when configured to do
-                const options = this.editor.getOption(134 /* EditorOption.suggest */);
+                const options = this.editor.getOption(137 /* EditorOption.suggest */);
                 if (options.selectionMode === 'never' || options.selectionMode === 'always') {
                     // simple: always or never
                     noFocus = options.selectionMode === 'never';
@@ -466,7 +453,7 @@ let SuggestController = class SuggestController {
     }
     getOverwriteInfo(item, toggleMode) {
         assertType(this.editor.hasModel());
-        let replace = this.editor.getOption(134 /* EditorOption.suggest */).insertMode === 'replace';
+        let replace = this.editor.getOption(137 /* EditorOption.suggest */).insertMode === 'replace';
         if (toggleMode) {
             replace = !replace;
         }
@@ -481,7 +468,7 @@ let SuggestController = class SuggestController {
     }
     _alertCompletionItem(item) {
         if (isNonEmptyArray(item.completion.additionalTextEdits)) {
-            const msg = localize(1463, "Accepting '{0}' made {1} additional edits", item.textLabel, item.completion.additionalTextEdits.length);
+            const msg = localize(1543, "Accepting '{0}' made {1} additional edits", item.textLabel, item.completion.additionalTextEdits.length);
             alert(msg);
         }
     }
@@ -667,7 +654,7 @@ class TriggerSuggestAction extends EditorAction {
     constructor() {
         super({
             id: TriggerSuggestAction.id,
-            label: localize2(1471, "Trigger Suggest"),
+            label: localize2(1552, "Trigger Suggest"),
             precondition: ContextKeyExpr.and(EditorContextKeys.writable, EditorContextKeys.hasCompletionItemProvider, Context.Visible.toNegated()),
             kbOpts: {
                 kbExpr: EditorContextKeys.textInputFocus,
@@ -715,22 +702,22 @@ registerEditorCommand(new SuggestCommand({
         }],
     menuOpts: [{
             menuId: suggestWidgetStatusbarMenu,
-            title: localize(1464, "Insert"),
+            title: localize(1544, "Insert"),
             group: 'left',
             order: 1,
-            when: Context.HasInsertAndReplaceRange.toNegated()
+            when: ContextKeyExpr.and(Context.HasFocusedSuggestion, Context.HasInsertAndReplaceRange.toNegated())
         }, {
             menuId: suggestWidgetStatusbarMenu,
-            title: localize(1465, "Insert"),
+            title: localize(1545, "Insert"),
             group: 'left',
             order: 1,
-            when: ContextKeyExpr.and(Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('insert'))
+            when: ContextKeyExpr.and(Context.HasFocusedSuggestion, Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('insert'))
         }, {
             menuId: suggestWidgetStatusbarMenu,
-            title: localize(1466, "Replace"),
+            title: localize(1546, "Replace"),
             group: 'left',
             order: 1,
-            when: ContextKeyExpr.and(Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('replace'))
+            when: ContextKeyExpr.and(Context.HasFocusedSuggestion, Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('replace'))
         }]
 }));
 registerEditorCommand(new SuggestCommand({
@@ -749,14 +736,14 @@ registerEditorCommand(new SuggestCommand({
             menuId: suggestWidgetStatusbarMenu,
             group: 'left',
             order: 2,
-            when: ContextKeyExpr.and(Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('insert')),
-            title: localize(1467, "Replace")
+            when: ContextKeyExpr.and(Context.HasFocusedSuggestion, Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('insert')),
+            title: localize(1547, "Replace")
         }, {
             menuId: suggestWidgetStatusbarMenu,
             group: 'left',
             order: 2,
-            when: ContextKeyExpr.and(Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('replace')),
-            title: localize(1468, "Insert")
+            when: ContextKeyExpr.and(Context.HasFocusedSuggestion, Context.HasInsertAndReplaceRange, Context.InsertMode.isEqualTo('replace')),
+            title: localize(1548, "Insert")
         }]
 }));
 // continue to support the old command
@@ -782,6 +769,13 @@ registerEditorCommand(new SuggestCommand({
         primary: 18 /* KeyCode.DownArrow */,
         secondary: [2048 /* KeyMod.CtrlCmd */ | 18 /* KeyCode.DownArrow */],
         mac: { primary: 18 /* KeyCode.DownArrow */, secondary: [2048 /* KeyMod.CtrlCmd */ | 18 /* KeyCode.DownArrow */, 256 /* KeyMod.WinCtrl */ | 44 /* KeyCode.KeyN */] }
+    },
+    menuOpts: {
+        menuId: suggestWidgetStatusbarMenu,
+        group: 'left',
+        order: 0,
+        when: Context.HasFocusedSuggestion.toNegated(),
+        title: localize(1549, "Select")
     }
 }));
 registerEditorCommand(new SuggestCommand({
@@ -864,13 +858,13 @@ registerEditorCommand(new SuggestCommand({
             group: 'right',
             order: 1,
             when: ContextKeyExpr.and(Context.DetailsVisible, Context.CanResolve),
-            title: localize(1469, "Show Less")
+            title: localize(1550, "Show Less")
         }, {
             menuId: suggestWidgetStatusbarMenu,
             group: 'right',
             order: 1,
             when: ContextKeyExpr.and(Context.DetailsVisible.toNegated(), Context.CanResolve),
-            title: localize(1470, "Show More")
+            title: localize(1551, "Show More")
         }]
 }));
 registerEditorCommand(new SuggestCommand({
@@ -925,11 +919,28 @@ registerEditorCommand(new SuggestCommand({
         primary: 1024 /* KeyMod.Shift */ | 2 /* KeyCode.Tab */
     }
 }));
+registerEditorCommand(new class extends EditorCommand {
+    constructor() {
+        super({
+            id: 'suggestWidgetCopy',
+            precondition: Context.DetailsFocused,
+            kbOpts: {
+                weight: weight + 10,
+                kbExpr: Context.DetailsFocused,
+                primary: 2048 /* KeyMod.CtrlCmd */ | 33 /* KeyCode.KeyC */,
+                win: { primary: 2048 /* KeyMod.CtrlCmd */ | 33 /* KeyCode.KeyC */, secondary: [2048 /* KeyMod.CtrlCmd */ | 19 /* KeyCode.Insert */] }
+            }
+        });
+    }
+    runEditorCommand(_accessor, editor) {
+        getWindow(editor.getDomNode()).document.execCommand('copy');
+    }
+}());
 registerEditorAction(class extends EditorAction {
     constructor() {
         super({
             id: 'editor.action.resetSuggestSize',
-            label: localize2(1472, "Reset Suggest Widget Size"),
+            label: localize2(1553, "Reset Suggest Widget Size"),
             precondition: undefined
         });
     }

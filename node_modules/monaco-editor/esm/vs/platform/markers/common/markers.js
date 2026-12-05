@@ -19,17 +19,17 @@ var MarkerSeverity;
     }
     MarkerSeverity.compare = compare;
     const _displayStrings = Object.create(null);
-    _displayStrings[MarkerSeverity.Error] = localize(1732, "Error");
-    _displayStrings[MarkerSeverity.Warning] = localize(1733, "Warning");
-    _displayStrings[MarkerSeverity.Info] = localize(1734, "Info");
+    _displayStrings[MarkerSeverity.Error] = localize(1839, "Error");
+    _displayStrings[MarkerSeverity.Warning] = localize(1840, "Warning");
+    _displayStrings[MarkerSeverity.Info] = localize(1841, "Info");
     function toString(a) {
         return _displayStrings[a] || '';
     }
     MarkerSeverity.toString = toString;
     const _displayStringsPlural = Object.create(null);
-    _displayStringsPlural[MarkerSeverity.Error] = localize(1735, "Errors");
-    _displayStringsPlural[MarkerSeverity.Warning] = localize(1736, "Warnings");
-    _displayStringsPlural[MarkerSeverity.Info] = localize(1737, "Infos");
+    _displayStringsPlural[MarkerSeverity.Error] = localize(1842, "Errors");
+    _displayStringsPlural[MarkerSeverity.Warning] = localize(1843, "Warnings");
+    _displayStringsPlural[MarkerSeverity.Info] = localize(1844, "Infos");
     function toStringPlural(a) {
         return _displayStringsPlural[a] || '';
     }

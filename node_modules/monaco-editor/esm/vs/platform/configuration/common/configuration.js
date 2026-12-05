@@ -1,10 +1,13 @@
+import { setObjectProperty } from '../../../base/common/json.js';
 import { createDecorator } from '../../instantiation/common/instantiation.js';
 
 const IConfigurationService = createDecorator('configurationService');
 function toValuesTree(properties, conflictReporter) {
     const root = Object.create(null);
     for (const key in properties) {
-        addToValueTree(root, key, properties[key], conflictReporter);
+        if (Object.hasOwn(properties, key)) {
+            addToValueTree(root, key, properties[key], conflictReporter);
+        }
     }
     return root;
 }
@@ -14,10 +17,11 @@ function addToValueTree(settingsTreeRoot, key, value, conflictReporter) {
     let curr = settingsTreeRoot;
     for (let i = 0; i < segments.length; i++) {
         const s = segments[i];
-        let obj = curr[s];
+        let obj = Object.hasOwn(curr, s) ? curr[s] : undefined;
         switch (typeof obj) {
             case 'undefined':
-                obj = curr[s] = Object.create(null);
+                obj = Object.create(null);
+                setObjectProperty(curr, s, obj);
                 break;
             case 'object':
                 if (obj === null) {
@@ -51,18 +55,19 @@ function doRemoveFromValueTree(valueTree, segments) {
     if (!valueTree) {
         return;
     }
+    const valueTreeRecord = valueTree;
     const first = segments.shift();
     if (segments.length === 0) {
         // Reached last segment
-        delete valueTree[first];
+        delete valueTreeRecord[first];
         return;
     }
-    if (Object.keys(valueTree).indexOf(first) !== -1) {
-        const value = valueTree[first];
-        if (typeof value === 'object' && !Array.isArray(value)) {
+    if (Object.keys(valueTreeRecord).indexOf(first) !== -1) {
+        const value = valueTreeRecord[first];
+        if (typeof value === 'object' && value !== null && !Array.isArray(value)) {
             doRemoveFromValueTree(value, segments);
             if (Object.keys(value).length === 0) {
-                delete valueTree[first];
+                delete valueTreeRecord[first];
             }
         }
     }

@@ -18,6 +18,7 @@ import { createDecorator, IInstantiationService } from '../../../../platform/ins
 import { registerColor } from '../../../../platform/theme/common/colorUtils.js';
 import { contrastBorder, activeContrastBorder } from '../../../../platform/theme/common/colors/baseColors.js';
 import '../../../../platform/theme/common/colors/chartsColors.js';
+import '../../../../platform/theme/common/colors/confettiColors.js';
 import { editorForeground, editorInfoForeground } from '../../../../platform/theme/common/colors/editorColors.js';
 import '../../../../platform/theme/common/colors/inputColors.js';
 import '../../../../platform/theme/common/colors/listColors.js';
@@ -64,7 +65,7 @@ registerSingleton(IPeekViewService, class {
 }, 1 /* InstantiationType.Delayed */);
 var PeekContext;
 (function (PeekContext) {
-    PeekContext.inPeekEditor = new RawContextKey('inReferenceSearchEditor', true, localize(1316, "Whether the current code editor is embedded inside peek"));
+    PeekContext.inPeekEditor = new RawContextKey('inReferenceSearchEditor', true, localize(1391, "Whether the current code editor is embedded inside peek"));
     PeekContext.notInPeekEditor = PeekContext.inPeekEditor.toNegated();
 })(PeekContext || (PeekContext = {}));
 let PeekContextController = class PeekContextController {
@@ -100,6 +101,7 @@ let PeekViewWidget = class PeekViewWidget extends ZoneWidget {
             this.disposed = true; // prevent consumers who dispose on onDidClose from looping
             super.dispose();
             this._onDidClose.fire(this);
+            this._onDidClose.dispose();
             const e = observableCodeEditor(this.editor);
             e.openedPeekWidgets.set(e.openedPeekWidgets.get() - 1, undefined);
         }
@@ -160,7 +162,7 @@ let PeekViewWidget = class PeekViewWidget extends ZoneWidget {
         this._actionbarWidget = new ActionBar(actionsContainer, actionBarOptions);
         this._disposables.add(this._actionbarWidget);
         if (!noCloseAction) {
-            this._actionbarWidget.push(this._disposables.add(new Action('peekview.close', localize(1317, "Close"), ThemeIcon.asClassName(Codicon.close), true, () => {
+            this._actionbarWidget.push(this._disposables.add(new Action('peekview.close', localize(1392, "Close"), ThemeIcon.asClassName(Codicon.close), true, () => {
                 this.dispose();
                 return Promise.resolve();
             })), { label: false, icon: true });
@@ -226,21 +228,21 @@ let PeekViewWidget = class PeekViewWidget extends ZoneWidget {
 PeekViewWidget = __decorate([
     __param(2, IInstantiationService)
 ], PeekViewWidget);
-const peekViewTitleBackground = registerColor('peekViewTitle.background', { dark: '#252526', light: '#F3F3F3', hcDark: Color.black, hcLight: Color.white }, localize(1318, 'Background color of the peek view title area.'));
-const peekViewTitleForeground = registerColor('peekViewTitleLabel.foreground', { dark: Color.white, light: Color.black, hcDark: Color.white, hcLight: editorForeground }, localize(1319, 'Color of the peek view title.'));
-const peekViewTitleInfoForeground = registerColor('peekViewTitleDescription.foreground', { dark: '#ccccccb3', light: '#616161', hcDark: '#FFFFFF99', hcLight: '#292929' }, localize(1320, 'Color of the peek view title info.'));
-const peekViewBorder = registerColor('peekView.border', { dark: editorInfoForeground, light: editorInfoForeground, hcDark: contrastBorder, hcLight: contrastBorder }, localize(1321, 'Color of the peek view borders and arrow.'));
-const peekViewResultsBackground = registerColor('peekViewResult.background', { dark: '#252526', light: '#F3F3F3', hcDark: Color.black, hcLight: Color.white }, localize(1322, 'Background color of the peek view result list.'));
-registerColor('peekViewResult.lineForeground', { dark: '#bbbbbb', light: '#646465', hcDark: Color.white, hcLight: editorForeground }, localize(1323, 'Foreground color for line nodes in the peek view result list.'));
-registerColor('peekViewResult.fileForeground', { dark: Color.white, light: '#1E1E1E', hcDark: Color.white, hcLight: editorForeground }, localize(1324, 'Foreground color for file nodes in the peek view result list.'));
-registerColor('peekViewResult.selectionBackground', { dark: '#3399ff33', light: '#3399ff33', hcDark: null, hcLight: null }, localize(1325, 'Background color of the selected entry in the peek view result list.'));
-registerColor('peekViewResult.selectionForeground', { dark: Color.white, light: '#6C6C6C', hcDark: Color.white, hcLight: editorForeground }, localize(1326, 'Foreground color of the selected entry in the peek view result list.'));
-const peekViewEditorBackground = registerColor('peekViewEditor.background', { dark: '#001F33', light: '#F2F8FC', hcDark: Color.black, hcLight: Color.white }, localize(1327, 'Background color of the peek view editor.'));
-registerColor('peekViewEditorGutter.background', peekViewEditorBackground, localize(1328, 'Background color of the gutter in the peek view editor.'));
-registerColor('peekViewEditorStickyScroll.background', peekViewEditorBackground, localize(1329, 'Background color of sticky scroll in the peek view editor.'));
-registerColor('peekViewEditorStickyScrollGutter.background', peekViewEditorBackground, localize(1330, 'Background color of the gutter part of sticky scroll in the peek view editor.'));
-registerColor('peekViewResult.matchHighlightBackground', { dark: '#ea5c004d', light: '#ea5c004d', hcDark: null, hcLight: null }, localize(1331, 'Match highlight color in the peek view result list.'));
-registerColor('peekViewEditor.matchHighlightBackground', { dark: '#ff8f0099', light: '#f5d802de', hcDark: null, hcLight: null }, localize(1332, 'Match highlight color in the peek view editor.'));
-registerColor('peekViewEditor.matchHighlightBorder', { dark: null, light: null, hcDark: activeContrastBorder, hcLight: activeContrastBorder }, localize(1333, 'Match highlight border in the peek view editor.'));
+const peekViewTitleBackground = registerColor('peekViewTitle.background', { dark: '#252526', light: '#F3F3F3', hcDark: Color.black, hcLight: Color.white }, localize(1393, 'Background color of the peek view title area.'));
+const peekViewTitleForeground = registerColor('peekViewTitleLabel.foreground', { dark: Color.white, light: Color.black, hcDark: Color.white, hcLight: editorForeground }, localize(1394, 'Color of the peek view title.'));
+const peekViewTitleInfoForeground = registerColor('peekViewTitleDescription.foreground', { dark: '#ccccccb3', light: '#616161', hcDark: '#FFFFFF99', hcLight: '#292929' }, localize(1395, 'Color of the peek view title info.'));
+const peekViewBorder = registerColor('peekView.border', { dark: editorInfoForeground, light: editorInfoForeground, hcDark: contrastBorder, hcLight: contrastBorder }, localize(1396, 'Color of the peek view borders and arrow.'));
+const peekViewResultsBackground = registerColor('peekViewResult.background', { dark: '#252526', light: '#F3F3F3', hcDark: Color.black, hcLight: Color.white }, localize(1397, 'Background color of the peek view result list.'));
+registerColor('peekViewResult.lineForeground', { dark: '#bbbbbb', light: '#646465', hcDark: Color.white, hcLight: editorForeground }, localize(1398, 'Foreground color for line nodes in the peek view result list.'));
+registerColor('peekViewResult.fileForeground', { dark: Color.white, light: '#1E1E1E', hcDark: Color.white, hcLight: editorForeground }, localize(1399, 'Foreground color for file nodes in the peek view result list.'));
+registerColor('peekViewResult.selectionBackground', { dark: '#3399ff33', light: '#3399ff33', hcDark: null, hcLight: null }, localize(1400, 'Background color of the selected entry in the peek view result list.'));
+registerColor('peekViewResult.selectionForeground', { dark: Color.white, light: '#6C6C6C', hcDark: Color.white, hcLight: editorForeground }, localize(1401, 'Foreground color of the selected entry in the peek view result list.'));
+const peekViewEditorBackground = registerColor('peekViewEditor.background', { dark: '#001F33', light: '#F2F8FC', hcDark: Color.black, hcLight: Color.white }, localize(1402, 'Background color of the peek view editor.'));
+registerColor('peekViewEditorGutter.background', peekViewEditorBackground, localize(1403, 'Background color of the gutter in the peek view editor.'));
+registerColor('peekViewEditorStickyScroll.background', peekViewEditorBackground, localize(1404, 'Background color of sticky scroll in the peek view editor.'));
+registerColor('peekViewEditorStickyScrollGutter.background', peekViewEditorBackground, localize(1405, 'Background color of the gutter part of sticky scroll in the peek view editor.'));
+registerColor('peekViewResult.matchHighlightBackground', { dark: '#ea5c004d', light: '#ea5c004d', hcDark: null, hcLight: null }, localize(1406, 'Match highlight color in the peek view result list.'));
+registerColor('peekViewEditor.matchHighlightBackground', { dark: '#ff8f0099', light: '#f5d802de', hcDark: null, hcLight: null }, localize(1407, 'Match highlight color in the peek view editor.'));
+registerColor('peekViewEditor.matchHighlightBorder', { dark: null, light: null, hcDark: activeContrastBorder, hcLight: activeContrastBorder }, localize(1408, 'Match highlight border in the peek view editor.'));
 
 export { IPeekViewService, PeekContext, PeekViewWidget, peekViewBorder, peekViewEditorBackground, peekViewResultsBackground, peekViewTitleBackground, peekViewTitleForeground, peekViewTitleInfoForeground };

@@ -1,17 +1,18 @@
 import { onUnexpectedError } from '../common/errors.js';
-import { removeMarkdownEscapes, escapeDoubleQuotes, parseHrefAndDimensions } from '../common/htmlContent.js';
+import { isUNC } from '../common/extpath.js';
+import { resolveWithBaseUri, isPortableLinkTarget, parseHrefAndDimensions, escapeDoubleQuotes, removeMarkdownEscapes } from '../common/htmlContent.js';
 import { markdownEscapeEscapedIcons } from '../common/iconLabels.js';
 import { defaultGenerator } from '../common/idGenerator.js';
-import { Lazy } from '../common/lazy.js';
 import { DisposableStore } from '../common/lifecycle.js';
-import { Renderer as _Renderer, Marked, lexer, parse as parse$1 } from '../common/marked/marked.js';
+import { Marked, lexer, Lexer as _Lexer, parse as parse$1, Renderer as _Renderer } from '../common/marked/marked.js';
 import { parse } from '../common/marshalling.js';
-import { Schemas, FileAccess } from '../common/network.js';
+import { Schemas, matchesSomeScheme, FileAccess } from '../common/network.js';
 import { cloneAndChange } from '../common/objects.js';
-import { resolvePath, dirname } from '../common/resources.js';
+import '../common/path.js';
+import '../common/resources.js';
 import { escape } from '../common/strings.js';
 import { URI } from '../common/uri.js';
-import { reset, addDisposableListener, $, getWindow, isHTMLElement } from './dom.js';
+import { reset, addDisposableListener, getWindow, isHTMLElement, copyAttributes } from './dom.js';
 import { basicMarkupHtmlTags, safeSetInnerHtml, convertTagToPlaintext, sanitizeHtml } from './domSanitize.js';
 import { StandardKeyboardEvent } from './keyboardEvent.js';
 import { StandardMouseEvent } from './mouseEvent.js';
@@ -21,25 +22,46 @@ import { renderLabelWithIcons, renderIcon } from './ui/iconLabel/iconLabels.js';
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+/**
+ * Returns a human-readable tooltip string for a link href.
+ * For file:// URIs, converts to a decoded OS file system path to avoid
+ * showing raw URL-encoded paths (e.g. "C:\Users\..." instead of "file:///c%3A/Users/...").
+ */
+function getLinkTitle(href) {
+    try {
+        const parsed = URI.parse(href);
+        if (parsed.scheme === Schemas.file) {
+            const path = parsed.fsPath;
+            const fragment = parsed.fragment;
+            return escapeDoubleQuotes(fragment ? `${path}#${fragment}` : path);
+        }
+    }
+    catch {
+        // fall through
+    }
+    return '';
+}
+function renderImage({ href, title, text }, transformUri) {
+    let dimensions = [];
+    let attributes = [];
+    if (href) {
+        ({ href, dimensions } = parseHrefAndDimensions(href));
+        href = transformUri?.(href) ?? href;
+        attributes.push(`src="${escapeDoubleQuotes(href)}"`);
+    }
+    if (text) {
+        attributes.push(`alt="${escapeDoubleQuotes(text)}"`);
+    }
+    if (title) {
+        attributes.push(`title="${escapeDoubleQuotes(title)}"`);
+    }
+    if (dimensions.length) {
+        attributes = attributes.concat(dimensions);
+    }
+    return '<img ' + attributes.join(' ') + '>';
+}
 const defaultMarkedRenderers = Object.freeze({
-    image: ({ href, title, text }) => {
-        let dimensions = [];
-        let attributes = [];
-        if (href) {
-            ({ href, dimensions } = parseHrefAndDimensions(href));
-            attributes.push(`src="${escapeDoubleQuotes(href)}"`);
-        }
-        if (text) {
-            attributes.push(`alt="${escapeDoubleQuotes(text)}"`);
-        }
-        if (title) {
-            attributes.push(`title="${escapeDoubleQuotes(title)}"`);
-        }
-        if (dimensions.length) {
-            attributes = attributes.concat(dimensions);
-        }
-        return '<img ' + attributes.join(' ') + '>';
-    },
+    image: renderImage,
     paragraph({ tokens }) {
         return `<p>${this.parser.parseInline(tokens)}</p>`;
     },
@@ -54,13 +76,23 @@ const defaultMarkedRenderers = Object.freeze({
         }
         title = typeof title === 'string' ? escapeDoubleQuotes(removeMarkdownEscapes(title)) : '';
         href = removeMarkdownEscapes(href);
+        // For file:// URIs without an explicit title, show the decoded OS path instead of
+        // the raw URL-encoded URI (e.g. display "C:\Users\..." instead of "file:///c%3A/Users/...")
+        if (!title && href.startsWith(`${Schemas.file}:`)) {
+            title = getLinkTitle(href);
+        }
+        // For command: URIs without an explicit title, avoid exposing the raw
+        // command string as a title/tooltip — screen readers announce it as
+        // redundant technical information (see #321416).
+        const isCommandUri = href.startsWith(`${Schemas.command}:`);
         // HTML Encode href
         href = href.replace(/&/g, '&amp;')
             .replace(/</g, '&lt;')
             .replace(/>/g, '&gt;')
             .replace(/"/g, '&quot;')
             .replace(/'/g, '&#39;');
-        return `<a href="${href}" title="${title || href}" draggable="false">${text}</a>`;
+        const effectiveTitle = title || (isCommandUri ? '' : href);
+        return `<a href="${href}" title="${effectiveTitle}" draggable="false">${text}</a>`;
     },
 });
 /**
@@ -132,6 +164,10 @@ function renderMarkdown(markdown, options = {}, target) {
         };
         const tokens = markedInstance.lexer(value, opts);
         const newTokens = fillInIncompleteTokens(tokens);
+        // Unlike parse(), lexer() and parser() skip extension walkTokens hooks
+        if (opts.walkTokens) {
+            markedInstance.walkTokens(newTokens, opts.walkTokens);
+        }
         renderedMarkdown = markedInstance.parser(newTokens, opts);
     }
     else {
@@ -146,11 +182,16 @@ function renderMarkdown(markdown, options = {}, target) {
     const sanitizerConfig = getDomSanitizerConfig(markdown, options.sanitizerConfig ?? {});
     safeSetInnerHtml(renderedContent, renderedMarkdown, sanitizerConfig);
     // Rewrite links and images before potentially inserting them into the real dom
-    rewriteRenderedLinks(markdown, options, renderedContent);
+    rewriteRenderedLinks(markdown, options, renderedContent, disposables);
     let outElement;
     if (target) {
         outElement = target;
-        reset(target, ...renderedContent.children);
+        if (syncCodeBlocks.some(([, element]) => target.contains(element))) {
+            replaceChildrenPreservingCodeBlocks(target, renderedContent, syncCodeBlocks);
+        }
+        else {
+            reset(target, ...renderedContent.childNodes);
+        }
     }
     else {
         outElement = renderedContent;
@@ -161,7 +202,7 @@ function renderMarkdown(markdown, options = {}, target) {
                 return;
             }
             const renderedElements = new Map(tuples);
-            // eslint-disable-next-line no-restricted-syntax
+            // eslint-disable-next-line eslint-js/no-restricted-syntax
             const placeholderElements = outElement.querySelectorAll(`div[data-code]`);
             for (const placeholderElement of placeholderElements) {
                 const renderedElement = renderedElements.get(placeholderElement.dataset['code'] ?? '');
@@ -174,18 +215,18 @@ function renderMarkdown(markdown, options = {}, target) {
     }
     else if (syncCodeBlocks.length > 0) {
         const renderedElements = new Map(syncCodeBlocks);
-        // eslint-disable-next-line no-restricted-syntax
+        // eslint-disable-next-line eslint-js/no-restricted-syntax
         const placeholderElements = outElement.querySelectorAll(`div[data-code]`);
         for (const placeholderElement of placeholderElements) {
             const renderedElement = renderedElements.get(placeholderElement.dataset['code'] ?? '');
-            if (renderedElement) {
+            if (renderedElement && (placeholderElement.childNodes.length !== 1 || placeholderElement.firstChild !== renderedElement)) {
                 reset(placeholderElement, renderedElement);
             }
         }
     }
     // Signal size changes for image tags
     if (options.asyncRenderCallback) {
-        // eslint-disable-next-line no-restricted-syntax
+        // eslint-disable-next-line eslint-js/no-restricted-syntax
         for (const img of outElement.getElementsByTagName('img')) {
             const listener = disposables.add(addDisposableListener(img, 'load', () => {
                 listener.dispose();
@@ -213,7 +254,7 @@ function renderMarkdown(markdown, options = {}, target) {
         }));
     }
     // Remove/disable inputs
-    // eslint-disable-next-line no-restricted-syntax
+    // eslint-disable-next-line eslint-js/no-restricted-syntax
     for (const input of [...outElement.getElementsByTagName('input')]) {
         if (input.attributes.getNamedItem('type')?.value === 'checkbox') {
             input.setAttribute('disabled', '');
@@ -241,8 +282,84 @@ function renderMarkdown(markdown, options = {}, target) {
         }
     };
 }
-function rewriteRenderedLinks(markdown, options, root) {
-    // eslint-disable-next-line no-restricted-syntax
+/** Keeps reused code blocks and their matching ancestors connected so embedded iframes do not reload. */
+function replaceChildrenPreservingCodeBlocks(target, source, codeBlocks) {
+    const renderedElements = new Map(codeBlocks);
+    const replacements = new Map();
+    const existingToNew = new Map();
+    const preservedCodeBlocks = new Set();
+    // eslint-disable-next-line eslint-js/no-restricted-syntax
+    for (const placeholder of source.querySelectorAll('div[data-code]')) {
+        const renderedElement = renderedElements.get(placeholder.dataset.code ?? '');
+        if (!renderedElement || !target.contains(renderedElement)) {
+            continue;
+        }
+        let existing = renderedElement.parentElement;
+        if (!existing?.hasAttribute('data-code') || existing.childNodes.length !== 1) {
+            continue;
+        }
+        let incoming = placeholder;
+        const ancestors = [];
+        while (existing && incoming && existing !== target && incoming !== source
+            && existing.tagName === incoming.tagName
+            && (!replacements.has(incoming) || replacements.get(incoming) === existing)
+            && (!existingToNew.has(existing) || existingToNew.get(existing) === incoming)) {
+            ancestors.push([incoming, existing]);
+            existing = existing.parentElement;
+            incoming = incoming.parentElement;
+        }
+        if (existing === target && incoming === source) {
+            for (const [newElement, existingElement] of ancestors) {
+                replacements.set(newElement, existingElement);
+                existingToNew.set(existingElement, newElement);
+            }
+            preservedCodeBlocks.add(placeholder);
+        }
+    }
+    if (replacements.size === 0) {
+        reset(target, ...source.childNodes);
+        return;
+    }
+    const updateChildren = (parent, newParent) => {
+        const children = Array.from(newParent.childNodes, child => {
+            if (!isHTMLElement(child)) {
+                return child;
+            }
+            const replacement = replacements.get(child);
+            if (!replacement) {
+                return child;
+            }
+            for (const name of replacement.getAttributeNames()) {
+                if (!child.hasAttribute(name)) {
+                    replacement.removeAttribute(name);
+                }
+            }
+            copyAttributes(child, replacement);
+            if (!preservedCodeBlocks.has(child)) {
+                updateChildren(replacement, child);
+            }
+            return replacement;
+        });
+        const retainedChildren = new Set(children);
+        for (const child of Array.from(parent.childNodes)) {
+            if (!retainedChildren.has(child)) {
+                parent.removeChild(child);
+            }
+        }
+        let cursor = parent.firstChild;
+        for (const child of children) {
+            if (cursor === child) {
+                cursor = cursor.nextSibling;
+            }
+            else {
+                parent.insertBefore(child, cursor);
+            }
+        }
+    };
+    updateChildren(target, source);
+}
+function rewriteRenderedLinks(markdown, options, root, disposables) {
+    // eslint-disable-next-line eslint-js/no-restricted-syntax
     for (const el of root.querySelectorAll('img, audio, video, source')) {
         const src = el.getAttribute('src'); // Get the raw 'src' attribute value as text, not the resolved 'src'
         if (src) {
@@ -253,16 +370,34 @@ function rewriteRenderedLinks(markdown, options, root) {
                 }
             }
             catch (err) { }
-            el.setAttribute('src', massageHref(markdown, href, true));
-            if (options.sanitizerConfig?.remoteImageIsAllowed) {
-                const uri = URI.parse(href);
-                if (uri.scheme !== Schemas.file && uri.scheme !== Schemas.data && !options.sanitizerConfig.remoteImageIsAllowed(uri)) {
-                    el.replaceWith($('', undefined, el.outerHTML));
-                }
+            const uri = URI.revive(markdown.uris?.[href]) ?? URI.parse(href);
+            if (!matchesSomeScheme(uri, Schemas.http, Schemas.https, Schemas.data)) {
+                // The browser loads other resources through a transport URL, so keep the resource the element shows
+                el.setAttribute('data-src', uri.toString());
+            }
+            const resolved = FileAccess.resolveBrowserUri(uri);
+            if (resolved) {
+                el.removeAttribute('src');
+                void resolved.then(ref => {
+                    if (disposables.isDisposed) {
+                        ref.dispose();
+                        return;
+                    }
+                    disposables.add(ref);
+                    el.setAttribute('src', ref.object.toString(true));
+                }, error => {
+                    if (!disposables.isDisposed) {
+                        el.dispatchEvent(new ErrorEvent('error', { error }));
+                        options.asyncRenderCallback?.();
+                    }
+                });
+            }
+            else {
+                el.setAttribute('src', massageHref(markdown, href, true));
             }
         }
     }
-    // eslint-disable-next-line no-restricted-syntax
+    // eslint-disable-next-line eslint-js/no-restricted-syntax
     for (const el of root.querySelectorAll('a')) {
         const href = el.getAttribute('href'); // Get the raw 'href' attribute value as text, not the resolved 'href'
         el.setAttribute('href', ''); // Clear out href. We use the `data-href` for handling clicks instead
@@ -279,13 +414,23 @@ function rewriteRenderedLinks(markdown, options, root) {
                 resolvedHref = resolveWithBaseUri(URI.from(markdown.baseUri), href);
             }
             el.dataset.href = resolvedHref;
+            // Leaving `href` empty makes the browser resolve it against the workbench document
+            // when serializing a copy, so every pasted link became a `workbench.html` URL. Only
+            // restore it where an action handler intercepts clicks and routes them through the
+            // opener; without one the anchor would navigate natively.
+            if (options.actionHandler && isPortableLinkTarget(resolvedHref)) {
+                el.setAttribute('href', resolvedHref);
+            }
         }
     }
 }
 function createMarkdownRenderer(marked, options, markdown) {
     const renderer = new marked.Renderer(options.markedOptions);
-    renderer.image = defaultMarkedRenderers.image;
-    renderer.link = defaultMarkedRenderers.link;
+    renderer.image = token => renderImage(token, href => options.transformUri?.(href, 'image') ?? href);
+    renderer.link = token => defaultMarkedRenderers.link.call(renderer, {
+        ...token,
+        href: options.transformUri?.(token.href, 'link') ?? token.href,
+    });
     renderer.paragraph = defaultMarkedRenderers.paragraph;
     if (markdown.supportAlertSyntax) {
         renderer.blockquote = createAlertBlockquoteRenderer(renderer.blockquote);
@@ -353,6 +498,7 @@ function activateLink(mdStr, options, event) {
     }
     finally {
         event.preventDefault();
+        event.stopPropagation();
     }
 }
 function uriMassage(markdown, part) {
@@ -413,17 +559,34 @@ function postProcessCodeBlockLanguageId(lang) {
     }
     return lang;
 }
-function resolveWithBaseUri(baseUri, href) {
-    const hasScheme = /^\w[\w\d+.-]*:/.test(href);
-    if (hasScheme) {
-        return href;
+function isLocalFileUri(uri) {
+    return uri.scheme === Schemas.file && !uri.authority && !isUNC(uri.fsPath);
+}
+function isMediaSourceAllowed(mdStrConfig, source, remoteImageIsAllowed, customSchemes) {
+    let uri;
+    let mappedUri;
+    try {
+        const baseUri = mdStrConfig.baseUri ? URI.from(mdStrConfig.baseUri) : undefined;
+        const hasScheme = /^\w[\w\d+.-]*:/.test(source);
+        if (!hasScheme && baseUri?.scheme === Schemas.file && !isLocalFileUri(baseUri)) {
+            return false;
+        }
+        const href = baseUri ? resolveWithBaseUri(baseUri, source) : source;
+        uri = URI.parse(href);
+        mappedUri = href.startsWith(`${Schemas.data}:`) ? undefined : URI.revive(mdStrConfig.uris?.[href]);
+        if (customSchemes.includes(uri.scheme)) {
+            return remoteImageIsAllowed(mappedUri ?? uri);
+        }
     }
-    if (baseUri.path.endsWith('/')) {
-        return resolvePath(baseUri, href).toString();
+    catch {
+        return false;
     }
-    else {
-        return resolvePath(dirname(baseUri), href).toString();
-    }
+    const isAllowed = (uri) => isLocalFileUri(uri) || uri.scheme === Schemas.data || remoteImageIsAllowed(uri);
+    // Remote extension host RPC maps local files to the same file on its remote authority.
+    const isRemoteFileMapping = isLocalFileUri(uri) && mappedUri?.scheme === Schemas.vscodeRemote
+        && mappedUri.path === uri.path && mappedUri.query === uri.query && mappedUri.fragment === uri.fragment;
+    // Some media attributes are not rewritten, so both the source and its mapped destination must be safe.
+    return isAllowed(uri) && (!mappedUri || isRemoteFileMapping || isAllowed(mappedUri));
 }
 function sanitizeRenderedMarkdown(renderedMarkdown, originalMdStrConfig, options = {}) {
     const sanitizerConfig = getDomSanitizerConfig(originalMdStrConfig, options);
@@ -467,13 +630,13 @@ const allowedMarkdownHtmlAttributes = Object.freeze([
         shouldKeep: (element, data) => {
             if (element.tagName === 'SPAN') {
                 if (data.attrName === 'style') {
-                    return /^(color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(background-color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(border-radius:[0-9]+px;)?$/.test(data.attrValue);
+                    return /^(color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(background-color\:(#[0-9a-fA-F]+|var\(--vscode(-[a-zA-Z0-9]+)+\));)?(display\:inline-block;)?(border-radius:[0-9]+px;)?$/.test(data.attrValue);
                 }
             }
             return false;
         }
     },
-    // Only allow codicons for classes
+    // Only allow codicons for classes, and the class of code block placeholders
     {
         attributeName: 'class',
         shouldKeep: (element, data) => {
@@ -482,12 +645,16 @@ const allowedMarkdownHtmlAttributes = Object.freeze([
                     return /^codicon codicon-[a-z\-]+( codicon-modifier-[a-z\-]+)?$/.test(data.attrValue);
                 }
             }
+            if (element.tagName === 'DIV' && element.hasAttribute('data-code')) {
+                return data.attrValue === 'code';
+            }
             return false;
         },
     },
 ]);
 function getDomSanitizerConfig(mdStrConfig, options) {
     const isTrusted = mdStrConfig.isTrusted ?? false;
+    const remoteImageIsAllowed = options.remoteImageIsAllowed;
     const allowedLinkSchemes = [
         Schemas.http,
         Schemas.https,
@@ -496,7 +663,9 @@ function getDomSanitizerConfig(mdStrConfig, options) {
         Schemas.vscodeFileResource,
         Schemas.vscodeRemote,
         Schemas.vscodeRemoteResource,
-        Schemas.vscodeNotebookCell
+        Schemas.vscodeNotebookCell,
+        // For links that are handled entirely by the action handler
+        Schemas.internal,
     ];
     if (isTrusted) {
         allowedLinkSchemes.push(Schemas.command);
@@ -528,9 +697,11 @@ function getDomSanitizerConfig(mdStrConfig, options) {
                 Schemas.vscodeFileResource,
                 Schemas.vscodeRemote,
                 Schemas.vscodeRemoteResource,
+                ...(options.allowedMediaSchemes?.augment ?? []),
             ]
         },
         allowRelativeMediaPaths: !!mdStrConfig.baseUri,
+        mediaSourceIsAllowed: remoteImageIsAllowed ? source => isMediaSourceAllowed(mdStrConfig, source, remoteImageIsAllowed, options.allowedMediaSchemes?.augment ?? []) : undefined,
         replaceWithPlaintext: options.replaceWithPlaintext,
     };
 }
@@ -548,7 +719,8 @@ function renderAsPlaintext(str, options) {
     if (value.length > 100_000) {
         value = `${value.substr(0, 100_000)}…`;
     }
-    const html = parse$1(value, { async: false, renderer: plainTextRenderer.value });
+    const renderer = createPlainTextRenderer();
+    const html = parse$1(value, { async: false, renderer });
     return sanitizeRenderedMarkdown(html, { isTrusted: false }, {})
         .toString()
         .replace(/&(#\d+|[a-zA-Z]+);/g, m => unescapeInfo.get(m) ?? m)
@@ -564,9 +736,7 @@ const unescapeInfo = new Map([
 ]);
 function createPlainTextRenderer() {
     const renderer = new _Renderer();
-    renderer.code = ({ text }) => {
-        return escape(text);
-    };
+    renderer.code = plainCodeBlock;
     renderer.blockquote = ({ text }) => {
         return text + '\n';
     };
@@ -604,7 +774,7 @@ function createPlainTextRenderer() {
         return text;
     };
     renderer.codespan = ({ text }) => {
-        return escape(text);
+        return text;
     };
     renderer.br = (_) => {
         return '\n';
@@ -623,14 +793,9 @@ function createPlainTextRenderer() {
     };
     return renderer;
 }
-const plainTextRenderer = new Lazy(createPlainTextRenderer);
-new Lazy(() => {
-    const renderer = createPlainTextRenderer();
-    renderer.code = ({ text }) => {
-        return `\n\`\`\`\n${escape(text)}\n\`\`\`\n`;
-    };
-    return renderer;
-});
+const plainCodeBlock = ({ text }) => {
+    return escape(text);
+};
 function mergeRawTokenText(tokens) {
     let mergedTokenText = '';
     tokens.forEach(token => {
@@ -647,22 +812,10 @@ function completeSingleLinePattern(token) {
         if (subtoken.type === 'text') {
             const lines = subtoken.raw.split('\n');
             const lastLine = lines[lines.length - 1];
-            if (lastLine.includes('`')) {
-                return completeCodespan(token);
-            }
-            else if (lastLine.includes('**')) {
-                return completeDoublestar(token);
-            }
-            else if (lastLine.match(/\*\w/)) {
-                return completeStar(token);
-            }
-            else if (lastLine.match(/(^|\s)__\w/)) {
-                return completeDoubleUnderscore(token);
-            }
-            else if (lastLine.match(/(^|\s)_\w/)) {
-                return completeUnderscore(token);
-            }
-            else if (
+            // An incomplete link target must be completed before emphasis/codespan. The link is the
+            // innermost unfinished construct, so any emphasis marker (e.g. the `**` in `**[text](htt`)
+            // belongs to an enclosing span. Completing the emphasis first would leave the link broken.
+            if (
             // Text with start of link target
             hasLinkTextAndStartOfLinkTarget(lastLine) ||
                 // This token doesn't have the link text, eg if it contains other markdown constructs that are in other subtokens.
@@ -681,6 +834,21 @@ function completeSingleLinePattern(token) {
                 }
                 return completeLinkTarget(token);
             }
+            else if (lastLine.includes('`')) {
+                return completeCodespan(token);
+            }
+            else if (lastLine.includes('**')) {
+                return completeDoublestar(token);
+            }
+            else if (lastLine.match(/\*\w/)) {
+                return completeStar(token);
+            }
+            else if (lastLine.match(/(^|\s)__\w/)) {
+                return completeDoubleUnderscore(token);
+            }
+            else if (lastLine.match(/(^|\s)_\w/)) {
+                return completeUnderscore(token);
+            }
             // Contains the start of link text, and no following tokens contain the link target
             else if (lastLine.match(/(^|\s)\[\w*[^\]]*$/)) {
                 return completeLinkText(token);
@@ -690,10 +858,36 @@ function completeSingleLinePattern(token) {
     return undefined;
 }
 function hasLinkTextAndStartOfLinkTarget(str) {
-    return !!str.match(/(^|\s)\[.*\]\(\w*/);
+    // Allow links after opening parentheses and emphasis/strikethrough markers, such as `**[text](htt`.
+    return !!str.match(/(?:^|[\s(*_~])\[.*\]\(\w*/);
 }
 function hasStartOfLinkTargetAndNoLinkText(str) {
     return !!str.match(/^[^\[]*\]\([^\)]*$/);
+}
+function completeBlockquotePattern(blockquote, links) {
+    let lastInterestingIndex = blockquote.tokens.length - 1;
+    while (lastInterestingIndex >= 0 && blockquote.tokens[lastInterestingIndex].type === 'space') {
+        lastInterestingIndex--;
+    }
+    const lastToken = blockquote.tokens[lastInterestingIndex];
+    if (lastToken?.type !== 'paragraph') {
+        return undefined;
+    }
+    const completedToken = completeSingleLinePattern(lastToken);
+    if (!completedToken) {
+        return undefined;
+    }
+    const completion = completedToken.raw.slice(lastToken.raw.trimEnd().length);
+    const trailingQuoteOnlyLines = blockquote.raw.match(/(?:\n[ \t]*>[ \t]*(?=\n|$))+\n?$/)?.[0] ?? '';
+    const insertionIndex = blockquote.raw.length - trailingQuoteOnlyLines.length;
+    const completedRaw = blockquote.raw.slice(0, insertionIndex) + completion + trailingQuoteOnlyLines;
+    const lexer = new _Lexer();
+    lexer.tokens.links = links;
+    const completedBlockquote = lexer.lex(completedRaw)[0];
+    if (completedBlockquote.type === 'blockquote') {
+        return completedBlockquote;
+    }
+    return undefined;
 }
 function completeListItemPattern(list) {
     // Patch up this one list item
@@ -797,20 +991,37 @@ function fillInIncompleteTokensOnce(tokens) {
             break;
         }
     }
-    const lastToken = tokens.at(-1);
-    if (!newTokens && lastToken?.type === 'list') {
-        const newListToken = completeListItemPattern(lastToken);
+    // Find the last "interesting" token, skipping trailing `space` and `html`
+    // tokens. Callers like the chat content renderer wrap markdown in
+    // `<body>...</body>` (so dompurify keeps leading comments), which leaves
+    // `</body>` as the literal last token — without this skip, the
+    // paragraph / list fixups never fire for that content.
+    let lastInterestingIdx = tokens.length - 1;
+    while (lastInterestingIdx >= 0 && (tokens[lastInterestingIdx].type === 'space' || tokens[lastInterestingIdx].type === 'html')) {
+        lastInterestingIdx--;
+    }
+    const lastInterestingToken = lastInterestingIdx >= 0 ? tokens[lastInterestingIdx] : undefined;
+    const trailingTokens = tokens.slice(lastInterestingIdx + 1);
+    if (!newTokens && lastInterestingToken?.type === 'list') {
+        const newListToken = completeListItemPattern(lastInterestingToken);
         if (newListToken) {
-            newTokens = [newListToken];
-            i = tokens.length - 1;
+            newTokens = [newListToken, ...trailingTokens];
+            i = lastInterestingIdx;
         }
     }
-    if (!newTokens && lastToken?.type === 'paragraph') {
+    if (!newTokens && lastInterestingToken?.type === 'blockquote') {
+        const newBlockquoteToken = completeBlockquotePattern(lastInterestingToken, tokens.links);
+        if (newBlockquoteToken) {
+            newTokens = [newBlockquoteToken, ...trailingTokens];
+            i = lastInterestingIdx;
+        }
+    }
+    if (!newTokens && lastInterestingToken?.type === 'paragraph') {
         // Only operates on a single token, because any newline that follows this should break these patterns
-        const newToken = completeSingleLinePattern(lastToken);
+        const newToken = completeSingleLinePattern(lastInterestingToken);
         if (newToken) {
-            newTokens = [newToken];
-            i = tokens.length - 1;
+            newTokens = [newToken, ...trailingTokens];
+            i = lastInterestingIdx;
         }
     }
     if (newTokens) {
@@ -821,6 +1032,7 @@ function fillInIncompleteTokensOnce(tokens) {
         newTokensList.links = tokens.links;
         return newTokensList;
     }
+    const lastToken = tokens.at(-1);
     if (lastToken?.type === 'heading') {
         const completeTokens = completeHeading(lastToken, mergeRawTokenText(tokens));
         if (completeTokens) {

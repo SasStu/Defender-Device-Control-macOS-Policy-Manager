@@ -1,6 +1,6 @@
 import { BaseObservable } from './baseObservable.js';
 import { assertFn } from '../../assert.js';
-import '../../arrays.js';
+import '../../equals.js';
 import { onBugIndicatingError, BugIndicatingError } from '../../errors.js';
 import '../../event.js';
 import { DisposableStore } from '../../lifecycle.js';
@@ -291,14 +291,18 @@ class Derived extends BaseObservable {
         }
         return this._store;
     }
+    get delayedStore() {
+        this._ensureReaderValid();
+        if (this._delayedStore === undefined) {
+            this._delayedStore = new DisposableStore();
+        }
+        return this._delayedStore;
+    }
     addObserver(observer) {
         const shouldCallBeginUpdate = !this._observers.has(observer) && this._updateCount > 0;
         super.addObserver(observer);
         if (shouldCallBeginUpdate) {
-            if (this._removedObserverToCallEndUpdateOn && this._removedObserverToCallEndUpdateOn.has(observer)) {
-                this._removedObserverToCallEndUpdateOn.delete(observer);
-            }
-            else {
+            if (!this._removedObserverToCallEndUpdateOn?.delete(observer)) {
                 observer.beginUpdate(this);
             }
         }
@@ -327,11 +331,17 @@ class Derived extends BaseObservable {
         this._value = newValue;
     }
     debugRecompute() {
-        if (!this._isComputing) {
-            this._recompute();
+        this.beginUpdate(this);
+        try {
+            if (!this._isComputing) {
+                this._recompute();
+            }
+            else {
+                this._state = 2 /* DerivedState.stale */;
+            }
         }
-        else {
-            this._state = 2 /* DerivedState.stale */;
+        finally {
+            this.endUpdate(this);
         }
     }
     setValue(newValue, tx, change) {

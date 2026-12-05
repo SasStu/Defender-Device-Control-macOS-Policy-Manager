@@ -14,9 +14,10 @@ class Strip extends Disposable {
     constructor(container, model, type) {
         super();
         this.model = model;
-        this._onDidChange = new Emitter();
+        this.monitor = this._register(new GlobalPointerMoveMonitor());
+        this._onDidChange = this._register(new Emitter());
         this.onDidChange = this._onDidChange.event;
-        this._onColorFlushed = new Emitter();
+        this._onColorFlushed = this._register(new Emitter());
         this.onColorFlushed = this._onColorFlushed.event;
         if (type === "standalone" /* ColorPickerWidgetType.Standalone */) {
             this.domNode = append(container, $('.standalone-strip'));
@@ -45,17 +46,16 @@ class Strip extends Disposable {
         if (!e.target || !(e.target instanceof Element)) {
             return;
         }
-        const monitor = this._register(new GlobalPointerMoveMonitor());
         const origin = getDomNodePagePosition(this.domNode);
         this.domNode.classList.add('grabbing');
         if (e.target !== this.slider) {
             this.onDidChangeTop(e.offsetY);
         }
-        monitor.startMonitoring(e.target, e.pointerId, e.buttons, event => this.onDidChangeTop(event.pageY - origin.top), () => null);
+        this.monitor.startMonitoring(e.target, e.pointerId, e.buttons, event => this.onDidChangeTop(event.pageY - origin.top), () => null);
         const pointerUpListener = addDisposableListener(e.target.ownerDocument, EventType.POINTER_UP, () => {
             this._onColorFlushed.fire();
             pointerUpListener.dispose();
-            monitor.stopMonitoring(true);
+            this.monitor.stopMonitoring(true);
             this.domNode.classList.remove('grabbing');
         }, true);
     }

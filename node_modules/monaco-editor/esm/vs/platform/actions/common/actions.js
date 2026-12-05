@@ -43,6 +43,7 @@ class MenuId {
     static { this.DebugDisassemblyContext = new MenuId('DebugDisassemblyContext'); }
     static { this.DebugCallStackToolbar = new MenuId('DebugCallStackToolbar'); }
     static { this.DebugCreateConfiguration = new MenuId('DebugCreateConfiguration'); }
+    static { this.DebugScopesContext = new MenuId('DebugScopesContext'); }
     static { this.EditorContext = new MenuId('EditorContext'); }
     static { this.SimpleEditorContext = new MenuId('SimpleEditorContext'); }
     static { this.EditorContent = new MenuId('EditorContent'); }
@@ -51,16 +52,24 @@ class MenuId {
     static { this.EditorContextPeek = new MenuId('EditorContextPeek'); }
     static { this.EditorContextShare = new MenuId('EditorContextShare'); }
     static { this.EditorTitle = new MenuId('EditorTitle'); }
+    static { this.EditorTitleLayout = new MenuId('EditorTitleLayout'); }
+    static { this.ModalEditorTitle = new MenuId('ModalEditorTitle'); }
+    static { this.ModalEditorTitleContext = new MenuId('ModalEditorTitleContext'); }
+    static { this.ModalEditorEditorTitle = new MenuId('ModalEditorEditorTitle'); }
     static { this.CompactWindowEditorTitle = new MenuId('CompactWindowEditorTitle'); }
     static { this.EditorTitleRun = new MenuId('EditorTitleRun'); }
     static { this.EditorTitleContext = new MenuId('EditorTitleContext'); }
     static { this.EditorTitleContextShare = new MenuId('EditorTitleContextShare'); }
     static { this.EmptyEditorGroup = new MenuId('EmptyEditorGroup'); }
     static { this.EmptyEditorGroupContext = new MenuId('EmptyEditorGroupContext'); }
+    static { this.EditorGroupWatermarkToolbar = new MenuId('EditorGroupWatermarkToolbar'); }
     static { this.EditorTabsBarContext = new MenuId('EditorTabsBarContext'); }
     static { this.EditorTabsBarShowTabsSubmenu = new MenuId('EditorTabsBarShowTabsSubmenu'); }
+    static { this.EditorTabsBarAddTab = new MenuId('EditorTabsBarAddTab'); }
     static { this.EditorTabsBarShowTabsZenModeSubmenu = new MenuId('EditorTabsBarShowTabsZenModeSubmenu'); }
     static { this.EditorActionsPositionSubmenu = new MenuId('EditorActionsPositionSubmenu'); }
+    static { this.DiffEditorViewSubmenu = new MenuId('DiffEditorViewSubmenu'); }
+    static { this.EditorRenderWhitespaceSubmenu = new MenuId('EditorRenderWhitespaceSubmenu'); }
     static { this.EditorSplitMoveSubmenu = new MenuId('EditorSplitMoveSubmenu'); }
     static { this.ExplorerContext = new MenuId('ExplorerContext'); }
     static { this.ExplorerContextShare = new MenuId('ExplorerContextShare'); }
@@ -84,6 +93,7 @@ class MenuId {
     static { this.PanelAlignmentMenu = new MenuId('PanelAlignmentMenu'); }
     static { this.PanelPositionMenu = new MenuId('PanelPositionMenu'); }
     static { this.ActivityBarPositionMenu = new MenuId('ActivityBarPositionMenu'); }
+    static { this.NotificationsCenterPositionMenu = new MenuId('NotificationsCenterPositionMenu'); }
     static { this.MenubarPreferencesMenu = new MenuId('MenubarPreferencesMenu'); }
     static { this.MenubarRecentMenu = new MenuId('MenubarRecentMenu'); }
     static { this.MenubarSelectionMenu = new MenuId('MenubarSelectionMenu'); }
@@ -130,6 +140,8 @@ class MenuId {
     static { this.TestCoverageFilterItem = new MenuId('TestCoverageFilterItem'); }
     static { this.TouchBarContext = new MenuId('TouchBarContext'); }
     static { this.TitleBar = new MenuId('TitleBar'); }
+    static { this.TitleBarAdjacentCenter = new MenuId('TitleBarAdjacentCenter'); }
+    static { this.TitleBarUpdate = new MenuId('TitleBarUpdate'); }
     static { this.TitleBarContext = new MenuId('TitleBarContext'); }
     static { this.TitleBarTitleContext = new MenuId('TitleBarTitleContext'); }
     static { this.TunnelContext = new MenuId('TunnelContext'); }
@@ -211,20 +223,32 @@ class MenuId {
     static { this.ChatCodeBlock = new MenuId('ChatCodeblock'); }
     static { this.ChatCompareBlock = new MenuId('ChatCompareBlock'); }
     static { this.ChatMessageTitle = new MenuId('ChatMessageTitle'); }
-    static { this.ChatHistory = new MenuId('ChatHistory'); }
     static { this.ChatWelcomeContext = new MenuId('ChatWelcomeContext'); }
     static { this.ChatMessageFooter = new MenuId('ChatMessageFooter'); }
+    static { this.ChatSubagentContent = new MenuId('ChatSubagentContent'); }
     static { this.ChatExecute = new MenuId('ChatExecute'); }
+    static { this.ChatExecuteQueue = new MenuId('ChatExecuteQueue'); }
+    static { this.ChatExecuteSecondary = new MenuId('ChatExecuteSecondary'); }
     static { this.ChatInput = new MenuId('ChatInput'); }
+    static { this.ChatScheduledExecute = new MenuId('ChatScheduledExecute'); }
+    static { this.ChatInputSecondary = new MenuId('ChatInputSecondary'); }
+    static { this.ChatInputStatus = new MenuId('ChatInputStatus'); }
     static { this.ChatInputSide = new MenuId('ChatInputSide'); }
+    static { this.AutomationsDialogInput = new MenuId('AutomationsDialogInput'); }
     static { this.ChatModePicker = new MenuId('ChatModePicker'); }
     static { this.ChatEditingWidgetToolbar = new MenuId('ChatEditingWidgetToolbar'); }
+    static { this.ChatEditingSessionChangesToolbar = new MenuId('ChatEditingSessionChangesToolbar'); }
+    static { this.ChatEditingSessionTitleToolbar = new MenuId('ChatEditingSessionTitleToolbar'); }
+    static { this.ChatEditingSessionChangesVersionsSubmenu = new MenuId('ChatEditingSessionChangesVersionsSubmenu'); }
+    static { this.ChatEditingSessionChangesFileHeaderToolbar = new MenuId('ChatEditingSessionChangesFileHeaderToolbar'); }
+    static { this.ChatEditingSessionChangesFileHeaderRightToolbar = new MenuId('ChatEditingSessionChangesFileHeaderRightToolbar'); }
     static { this.ChatEditingEditorContent = new MenuId('ChatEditingEditorContent'); }
     static { this.ChatEditingEditorHunk = new MenuId('ChatEditingEditorHunk'); }
     static { this.ChatEditingDeletedNotebookCell = new MenuId('ChatEditingDeletedNotebookCell'); }
     static { this.ChatInputAttachmentToolbar = new MenuId('ChatInputAttachmentToolbar'); }
     static { this.ChatEditingWidgetModifiedFilesToolbar = new MenuId('ChatEditingWidgetModifiedFilesToolbar'); }
     static { this.ChatInputResourceAttachmentContext = new MenuId('ChatInputResourceAttachmentContext'); }
+    static { this.ChatImageContext = new MenuId('ChatImageContext'); }
     static { this.ChatInputSymbolAttachmentContext = new MenuId('ChatInputSymbolAttachmentContext'); }
     static { this.ChatInlineResourceAnchorContext = new MenuId('ChatInlineResourceAnchorContext'); }
     static { this.ChatInlineSymbolAnchorContext = new MenuId('ChatInlineSymbolAnchorContext'); }
@@ -233,20 +257,48 @@ class MenuId {
     static { this.ChatNewMenu = new MenuId('ChatNewMenu'); }
     static { this.ChatEditingCodeBlockContext = new MenuId('ChatEditingCodeBlockContext'); }
     static { this.ChatTitleBarMenu = new MenuId('ChatTitleBarMenu'); }
+    static { this.ChatViewMode = new MenuId('ChatViewMode'); }
     static { this.ChatAttachmentsContext = new MenuId('ChatAttachmentsContext'); }
+    static { this.ChatTipContext = new MenuId('ChatTipContext'); }
+    static { this.ChatTipToolbar = new MenuId('ChatTipToolbar'); }
     static { this.ChatToolOutputResourceToolbar = new MenuId('ChatToolOutputResourceToolbar'); }
     static { this.ChatTextEditorMenu = new MenuId('ChatTextEditorMenu'); }
     static { this.ChatToolOutputResourceContext = new MenuId('ChatToolOutputResourceContext'); }
     static { this.ChatMultiDiffContext = new MenuId('ChatMultiDiffContext'); }
-    static { this.ChatSessionsMenu = new MenuId('ChatSessionsMenu'); }
-    static { this.ChatSessionsCreateSubMenu = new MenuId('ChatSessionsCreateSubMenu'); }
     static { this.ChatConfirmationMenu = new MenuId('ChatConfirmationMenu'); }
+    static { this.ChatEditorInlineMenu = new MenuId('ChatEditorInlineGutter'); }
     static { this.ChatEditorInlineExecute = new MenuId('ChatEditorInputExecute'); }
     static { this.ChatEditorInlineInputSide = new MenuId('ChatEditorInputSide'); }
+    static { this.InlineChatEditorAffordance = new MenuId('InlineChatEditorAffordance'); }
     static { this.AccessibleView = new MenuId('AccessibleView'); }
+    static { this.MultiDiffEditorContent = new MenuId('MultiDiffEditorContent'); }
     static { this.MultiDiffEditorFileToolbar = new MenuId('MultiDiffEditorFileToolbar'); }
     static { this.DiffEditorHunkToolbar = new MenuId('DiffEditorHunkToolbar'); }
     static { this.DiffEditorSelectionToolbar = new MenuId('DiffEditorSelectionToolbar'); }
+    static { this.BrowserNavigationToolbar = new MenuId('BrowserNavigationToolbar'); }
+    static { this.BrowserActionsToolbar = new MenuId('BrowserActionsToolbar'); }
+    static { this.BrowserChatActionsMenu = new MenuId('BrowserChatActionsMenu'); }
+    static { this.BrowserEmulationToolbar = new MenuId('BrowserEmulationToolbar'); }
+    static { this.AgentSessionsViewerFilterSubMenu = new MenuId('AgentSessionsViewerFilterSubMenu'); }
+    static { this.AgentSessionsExternalFilterSubMenu = new MenuId('AgentSessionsExternalFilterSubMenu'); }
+    static { this.AgentSessionsContext = new MenuId('AgentSessionsContext'); }
+    static { this.AgentSessionSectionContext = new MenuId('AgentSessionSectionContext'); }
+    static { this.AgentSessionsCreateSubMenu = new MenuId('AgentSessionsCreateSubMenu'); }
+    static { this.AgentSessionsToolbar = new MenuId('AgentSessionsToolbar'); }
+    static { this.AgentSessionItemToolbar = new MenuId('AgentSessionItemToolbar'); }
+    static { this.AgentSessionSectionToolbar = new MenuId('AgentSessionSectionToolbar'); }
+    static { this.SessionItemContextMenu = new MenuId('SessionItemContextMenu'); }
+    static { this.SessionHeaderContext = new MenuId('SessionsSessionHeaderContext'); }
+    static { this.AgentsTitleBarControlMenu = new MenuId('AgentsTitleBarControlMenu'); }
+    /** Buttons that extensions contribute to the title bar of the Agents window, left of its built-in buttons. */
+    static { this.AgentsTitleBar = new MenuId('AgentsTitleBar'); }
+    static { this.AgentsChangesToolbar = new MenuId('AgentsChangesToolbar'); }
+    static { this.AgentsChangesPrimaryActionSubMenu = new MenuId('AgentsChangesPrimaryActionSubMenu'); }
+    static { this.AgentsChangeInlineToolbar = new MenuId('AgentsChangeInlineToolbar'); }
+    static { this.ChatViewSessionTitleNavigationToolbar = new MenuId('ChatViewSessionTitleNavigationToolbar'); }
+    static { this.ChatViewSessionTitleToolbar = new MenuId('ChatViewSessionTitleToolbar'); }
+    static { this.ChatContextUsageActions = new MenuId('ChatContextUsageActions'); }
+    static { this.MarkerHoverStatusBar = new MenuId('MarkerHoverParticipant.StatusBar'); }
     /**
      * Create a new `MenuId` with the unique identifier. Will throw if a menu
      * with the identifier already exists, use `MenuId.for(ident)` or a unique
@@ -289,6 +341,7 @@ const MenuRegistry = new class {
     constructor() {
         this._commands = new Map();
         this._menuItems = new Map();
+        this._menuGroups = new Map();
         this._onDidChangeMenu = new MicrotaskEmitter({
             merge: MenuRegistryChangeEvent.merge
         });
@@ -346,6 +399,28 @@ const MenuRegistry = new class {
         }
         return result;
     }
+    appendMenuGroup(id, group) {
+        let list = this._menuGroups.get(id);
+        if (!list) {
+            list = new LinkedList();
+            this._menuGroups.set(id, list);
+        }
+        // Latest first, so that it applies until disposed
+        const rm = list.unshift(group);
+        this._onDidChangeMenu.fire(MenuRegistryChangeEvent.for(id));
+        return markAsSingleton(toDisposable(() => {
+            rm();
+            this._onDidChangeMenu.fire(MenuRegistryChangeEvent.for(id));
+        }));
+    }
+    getMenuGroup(id, group) {
+        for (const candidate of this._menuGroups.get(id) ?? []) {
+            if (candidate.group === group) {
+                return candidate;
+            }
+        }
+        return undefined;
+    }
     _appendImplicitItems(result) {
         const set = new Set();
         for (const item of result) {
@@ -364,10 +439,13 @@ const MenuRegistry = new class {
     }
 };
 class SubmenuItemAction extends SubmenuAction {
-    constructor(item, hideActions, actions) {
-        super(`submenuitem.${item.submenu.id}`, typeof item.title === 'string' ? item.title : item.title.value, actions, 'submenu');
+    constructor(item, hideActions, actions, checked, 
+    /** The {@link IMenuGroup.title title} of the menu group the submenu belongs to. */
+    groupTitle) {
+        super(`submenuitem.${item.submenu.id}`, typeof item.title === 'string' ? item.title : item.title.value, actions, 'submenu', checked);
         this.item = item;
         this.hideActions = hideActions;
+        this.groupTitle = groupTitle;
     }
 }
 // implements IAction, does NOT extend Action, so that no one
@@ -406,12 +484,16 @@ let MenuItemAction = MenuItemAction_1 = class MenuItemAction {
         }
         this.item = item;
         this.alt = alt ? new MenuItemAction_1(alt, undefined, options, hideActions, undefined, contextKeyService, _commandService) : undefined;
+        this.groupTitle = options?.groupTitle;
         this._options = options;
         this.class = icon && ThemeIcon.asClassName(icon);
     }
     run(...args) {
         let runArgs = [];
-        if (this._options?.arg) {
+        if (this._options?.args) {
+            runArgs = [...runArgs, ...this._options.args];
+        }
+        else if (this._options?.arg) {
             runArgs = [...runArgs, this._options.arg];
         }
         if (this._options?.shouldForwardArgs) {
@@ -424,6 +506,13 @@ MenuItemAction = MenuItemAction_1 = __decorate([
     __param(5, IContextKeyService),
     __param(6, ICommandService)
 ], MenuItemAction);
+/**
+ * Returns the {@link IMenuGroup.title title} of the menu group a menu action belongs to.
+ * Menus pass it as `getGroupTitle` to show a header above each group with a title.
+ */
+function getMenuActionGroupTitle(action) {
+    return action instanceof MenuItemAction || action instanceof SubmenuItemAction ? action.groupTitle : undefined;
+}
 class Action2 {
     constructor(desc) {
         this.desc = desc;
@@ -480,4 +569,4 @@ function registerAction2(ctor) {
 }
 //#endregion
 
-export { Action2, IMenuService, MenuId, MenuItemAction, MenuRegistry, SubmenuItemAction, isIMenuItem, isISubmenuItem, registerAction2 };
+export { Action2, IMenuService, MenuId, MenuItemAction, MenuRegistry, SubmenuItemAction, getMenuActionGroupTitle, isIMenuItem, isISubmenuItem, registerAction2 };

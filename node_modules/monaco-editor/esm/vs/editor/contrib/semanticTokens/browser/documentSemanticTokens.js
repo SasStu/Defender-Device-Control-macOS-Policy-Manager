@@ -1,7 +1,7 @@
 import { RunOnceScheduler } from '../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { isCancellationError, onUnexpectedError } from '../../../../base/common/errors.js';
-import { Disposable, dispose } from '../../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, dispose } from '../../../../base/common/lifecycle.js';
 import { ResourceMap } from '../../../../base/common/map.js';
 import { StopWatch } from '../../../../base/common/stopwatch.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
@@ -33,26 +33,52 @@ let DocumentSemanticTokensFeature = class DocumentSemanticTokensFeature extends 
     constructor(semanticTokensStylingService, modelService, themeService, configurationService, languageFeatureDebounceService, languageFeaturesService) {
         super();
         this._watchers = new ResourceMap();
+        this._providerChangeListeners = this._register(new DisposableStore());
+        const provider = languageFeaturesService.documentSemanticTokensProvider;
         const register = (model) => {
             this._watchers.get(model.uri)?.dispose();
-            this._watchers.set(model.uri, new ModelSemanticColoring(model, semanticTokensStylingService, themeService, languageFeatureDebounceService, languageFeaturesService));
+            this._watchers.set(model.uri, new ModelSemanticColoring(model, semanticTokensStylingService, languageFeatureDebounceService, languageFeaturesService));
         };
         const deregister = (model, modelSemanticColoring) => {
             modelSemanticColoring.dispose();
             this._watchers.delete(model.uri);
         };
-        const handleSettingOrThemeChange = () => {
+        const handleSettingOrThemeChange = (themeChanged) => {
             for (const model of modelService.getModels()) {
+                // Updating tokens can synchronously dispose another model in this snapshot.
+                if (model.isDisposed()) {
+                    continue;
+                }
                 const curr = this._watchers.get(model.uri);
                 if (isSemanticColoringEnabled(model, themeService, configurationService)) {
                     if (!curr) {
                         register(model);
+                    }
+                    else if (themeChanged) {
+                        try {
+                            curr.handleThemeChange();
+                        }
+                        catch (err) {
+                            onUnexpectedError(err);
+                        }
                     }
                 }
                 else {
                     if (curr) {
                         deregister(model, curr);
                     }
+                }
+            }
+        };
+        const bindProviderChangeListeners = () => {
+            this._providerChangeListeners.clear();
+            for (const p of provider.allNoModel()) {
+                if (typeof p.onDidChange === 'function') {
+                    this._providerChangeListeners.add(p.onDidChange(() => {
+                        for (const watcher of this._watchers.values()) {
+                            watcher.handleProviderDidChange(p);
+                        }
+                    }));
                 }
             }
         };
@@ -74,10 +100,17 @@ let DocumentSemanticTokensFeature = class DocumentSemanticTokensFeature extends 
         }));
         this._register(configurationService.onDidChangeConfiguration(e => {
             if (e.affectsConfiguration(SEMANTIC_HIGHLIGHTING_SETTING_ID)) {
-                handleSettingOrThemeChange();
+                handleSettingOrThemeChange(false);
             }
         }));
-        this._register(themeService.onDidColorThemeChange(handleSettingOrThemeChange));
+        this._register(themeService.onDidColorThemeChange(() => handleSettingOrThemeChange(true)));
+        bindProviderChangeListeners();
+        this._register(provider.onDidChange(() => {
+            bindProviderChangeListeners();
+            for (const watcher of this._watchers.values()) {
+                watcher.handleRegistryChange();
+            }
+        }));
     }
     dispose() {
         dispose(this._watchers.values());
@@ -97,9 +130,10 @@ let ModelSemanticColoring = class ModelSemanticColoring extends Disposable {
     static { ModelSemanticColoring_1 = this; }
     static { this.REQUEST_MIN_DELAY = 300; }
     static { this.REQUEST_MAX_DELAY = 2000; }
-    constructor(model, _semanticTokensStylingService, themeService, languageFeatureDebounceService, languageFeaturesService) {
+    constructor(model, _semanticTokensStylingService, languageFeatureDebounceService, languageFeaturesService) {
         super();
         this._semanticTokensStylingService = _semanticTokensStylingService;
+        this._relevantProviders = new Set();
         this._isDisposed = false;
         this._model = model;
         this._provider = languageFeaturesService.documentSemanticTokensProvider;
@@ -107,8 +141,8 @@ let ModelSemanticColoring = class ModelSemanticColoring extends Disposable {
         this._fetchDocumentSemanticTokens = this._register(new RunOnceScheduler(() => this._fetchDocumentSemanticTokensNow(), ModelSemanticColoring_1.REQUEST_MIN_DELAY));
         this._currentDocumentResponse = null;
         this._currentDocumentRequestCancellationTokenSource = null;
-        this._documentProvidersChangeListeners = [];
         this._providersChangedDuringRequest = false;
+        this._updateRelevantProviders();
         this._register(this._model.onDidChangeContent(() => {
             if (!this._fetchDocumentSemanticTokens.isScheduled()) {
                 this._fetchDocumentSemanticTokens.schedule(this._debounceInformation.get(this._model));
@@ -130,35 +164,32 @@ let ModelSemanticColoring = class ModelSemanticColoring extends Disposable {
                 this._currentDocumentRequestCancellationTokenSource = null;
             }
             this._setDocumentSemanticTokens(null, null, null, []);
+            this._updateRelevantProviders();
             this._fetchDocumentSemanticTokens.schedule(0);
         }));
-        const bindDocumentChangeListeners = () => {
-            dispose(this._documentProvidersChangeListeners);
-            this._documentProvidersChangeListeners = [];
-            for (const provider of this._provider.all(model)) {
-                if (typeof provider.onDidChange === 'function') {
-                    this._documentProvidersChangeListeners.push(provider.onDidChange(() => {
-                        if (this._currentDocumentRequestCancellationTokenSource) {
-                            // there is already a request running,
-                            this._providersChangedDuringRequest = true;
-                            return;
-                        }
-                        this._fetchDocumentSemanticTokens.schedule(0);
-                    }));
-                }
-            }
-        };
-        bindDocumentChangeListeners();
-        this._register(this._provider.onDidChange(() => {
-            bindDocumentChangeListeners();
-            this._fetchDocumentSemanticTokens.schedule(this._debounceInformation.get(this._model));
-        }));
-        this._register(themeService.onDidColorThemeChange(_ => {
-            // clear out existing tokens
-            this._setDocumentSemanticTokens(null, null, null, []);
-            this._fetchDocumentSemanticTokens.schedule(this._debounceInformation.get(this._model));
-        }));
         this._fetchDocumentSemanticTokens.schedule(0);
+    }
+    handleThemeChange() {
+        this._setDocumentSemanticTokens(null, null, null, []);
+        this._fetchDocumentSemanticTokens.schedule(this._debounceInformation.get(this._model));
+    }
+    handleRegistryChange() {
+        this._updateRelevantProviders();
+        this._fetchDocumentSemanticTokens.schedule(this._debounceInformation.get(this._model));
+    }
+    handleProviderDidChange(provider) {
+        if (!this._relevantProviders.has(provider)) {
+            return;
+        }
+        if (this._currentDocumentRequestCancellationTokenSource) {
+            // there is already a request running,
+            this._providersChangedDuringRequest = true;
+            return;
+        }
+        this._fetchDocumentSemanticTokens.schedule(0);
+    }
+    _updateRelevantProviders() {
+        this._relevantProviders = new Set(this._provider.all(this._model));
     }
     dispose() {
         if (this._currentDocumentResponse) {
@@ -169,8 +200,6 @@ let ModelSemanticColoring = class ModelSemanticColoring extends Disposable {
             this._currentDocumentRequestCancellationTokenSource.cancel();
             this._currentDocumentRequestCancellationTokenSource = null;
         }
-        dispose(this._documentProvidersChangeListeners);
-        this._documentProvidersChangeListeners = [];
         this._setDocumentSemanticTokens(null, null, null, []);
         this._isDisposed = true;
         super.dispose();
@@ -267,9 +296,17 @@ let ModelSemanticColoring = class ModelSemanticColoring extends Disposable {
             return;
         }
         if (isSemanticTokensEdits(tokens)) {
+            const resultId = tokens.resultId;
+            const rejectInvalidEdits = (requestFullRefresh) => {
+                provider.releaseDocumentSemanticTokens(resultId);
+                this._model.tokenization.setSemanticTokens(null, true);
+                if (requestFullRefresh) {
+                    this._fetchDocumentSemanticTokens.schedule(0);
+                }
+            };
             if (!currentResponse) {
                 // not possible!
-                this._model.tokenization.setSemanticTokens(null, true);
+                rejectInvalidEdits(false);
                 return;
             }
             if (tokens.edits.length === 0) {
@@ -285,15 +322,20 @@ let ModelSemanticColoring = class ModelSemanticColoring extends Disposable {
                     deltaLength += (edit.data ? edit.data.length : 0) - edit.deleteCount;
                 }
                 const srcData = currentResponse.data;
-                const destData = new Uint32Array(srcData.length + deltaLength);
+                const destDataLength = srcData.length + deltaLength;
+                if (destDataLength < 0) {
+                    styling.warnInvalidEditDeleteCount(currentResponse.resultId, resultId, srcData.length, deltaLength);
+                    rejectInvalidEdits(true);
+                    return;
+                }
+                const destData = new Uint32Array(destDataLength);
                 let srcLastStart = srcData.length;
                 let destLastStart = destData.length;
                 for (let i = tokens.edits.length - 1; i >= 0; i--) {
                     const edit = tokens.edits[i];
                     if (edit.start > srcData.length) {
-                        styling.warnInvalidEditStart(currentResponse.resultId, tokens.resultId, i, edit.start, srcData.length);
-                        // The edits are invalid and there's no way to recover
-                        this._model.tokenization.setSemanticTokens(null, true);
+                        styling.warnInvalidEditStart(currentResponse.resultId, resultId, i, edit.start, srcData.length);
+                        rejectInvalidEdits(true);
                         return;
                     }
                     const copyCount = srcLastStart - (edit.start + edit.deleteCount);
@@ -343,9 +385,8 @@ let ModelSemanticColoring = class ModelSemanticColoring extends Disposable {
 };
 ModelSemanticColoring = ModelSemanticColoring_1 = __decorate([
     __param(1, ISemanticTokensStylingService),
-    __param(2, IThemeService),
-    __param(3, ILanguageFeatureDebounceService),
-    __param(4, ILanguageFeaturesService)
+    __param(2, ILanguageFeatureDebounceService),
+    __param(3, ILanguageFeaturesService)
 ], ModelSemanticColoring);
 class SemanticTokensResponse {
     constructor(provider, resultId, data) {

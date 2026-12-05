@@ -1,4 +1,4 @@
-import { localize2 } from '../../../../nls.js';
+import { localize, localize2 } from '../../../../nls.js';
 import { CONTEXT_ACCESSIBILITY_MODE_ENABLED } from '../../../../platform/accessibility/common/accessibility.js';
 import { ContextKeyExpr } from '../../../../platform/contextkey/common/contextkey.js';
 import { IsWindowsContext } from '../../../../platform/contextkey/common/contextkeys.js';
@@ -28,7 +28,7 @@ class MoveWordCommand extends EditorCommand {
         if (!editor.hasModel()) {
             return;
         }
-        const wordSeparators = getMapForWordSeparators(editor.getOption(148 /* EditorOption.wordSeparators */), editor.getOption(147 /* EditorOption.wordSegmenterLocales */));
+        const wordSeparators = getMapForWordSeparators(editor.getOption(151 /* EditorOption.wordSeparators */), editor.getOption(150 /* EditorOption.wordSegmenterLocales */));
         const model = editor.getModel();
         const selections = editor.getSelections();
         const hasMulticursor = selections.length > 1;
@@ -273,7 +273,7 @@ class DeleteWordCommand extends EditorCommand {
         if (!editor.hasModel() || !languageConfigurationService) {
             return;
         }
-        const wordSeparators = getMapForWordSeparators(editor.getOption(148 /* EditorOption.wordSeparators */), editor.getOption(147 /* EditorOption.wordSegmenterLocales */));
+        const wordSeparators = getMapForWordSeparators(editor.getOption(151 /* EditorOption.wordSeparators */), editor.getOption(150 /* EditorOption.wordSegmenterLocales */));
         const model = editor.getModel();
         const selections = editor.getSelections();
         const autoClosingBrackets = editor.getOption(10 /* EditorOption.autoClosingBrackets */);
@@ -396,18 +396,35 @@ class DeleteInsideWord extends EditorAction {
         super({
             id: 'deleteInsideWord',
             precondition: EditorContextKeys.writable,
-            label: localize2(1575, "Delete Word"),
+            label: localize2(1659, "Delete Word"),
+            metadata: {
+                description: localize2(1660, "Delete the word at the cursor"),
+                args: [{
+                        name: 'args',
+                        schema: {
+                            type: 'object',
+                            properties: {
+                                'onlyWord': {
+                                    type: 'boolean',
+                                    default: false,
+                                    description: localize(1658, "Delete only the word and leave surrounding whitespace")
+                                }
+                            }
+                        }
+                    }]
+            }
         });
     }
     run(accessor, editor, args) {
         if (!editor.hasModel()) {
             return;
         }
-        const wordSeparators = getMapForWordSeparators(editor.getOption(148 /* EditorOption.wordSeparators */), editor.getOption(147 /* EditorOption.wordSegmenterLocales */));
+        const onlyWord = !!(args && typeof args === 'object' && args.onlyWord);
+        const wordSeparators = getMapForWordSeparators(editor.getOption(151 /* EditorOption.wordSeparators */), editor.getOption(150 /* EditorOption.wordSegmenterLocales */));
         const model = editor.getModel();
         const selections = editor.getSelections();
         const commands = selections.map((sel) => {
-            const deleteRange = WordOperations.deleteInsideWord(wordSeparators, model, sel);
+            const deleteRange = WordOperations.deleteInsideWord(wordSeparators, model, sel, onlyWord);
             return new ReplaceCommand(deleteRange, '');
         });
         editor.pushUndoStop();

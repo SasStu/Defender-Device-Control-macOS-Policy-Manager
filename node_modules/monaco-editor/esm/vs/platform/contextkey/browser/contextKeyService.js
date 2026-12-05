@@ -1,7 +1,7 @@
 import { Event, PauseableEmitter } from '../../../base/common/event.js';
 import { Iterable } from '../../../base/common/iterator.js';
 import { MutableDisposable, DisposableStore, Disposable } from '../../../base/common/lifecycle.js';
-import { cloneAndChange } from '../../../base/common/objects.js';
+import { equals, cloneAndChange } from '../../../base/common/objects.js';
 import { TernarySearchTree } from '../../../base/common/ternarySearchTree.js';
 import { URI } from '../../../base/common/uri.js';
 import { localize } from '../../../nls.js';
@@ -33,12 +33,9 @@ class Context {
         this._value = Object.create(null);
         this._value['_contextId'] = id;
     }
-    get value() {
-        return { ...this._value };
-    }
     setValue(key, value) {
         // console.log('SET ' + key + ' = ' + value + ' ON ' + this._id);
-        if (this._value[key] !== value) {
+        if (!equals(this._value[key], value)) {
             this._value[key] = value;
             return true;
         }
@@ -58,6 +55,9 @@ class Context {
             return this._parent.getValue(key);
         }
         return ret;
+    }
+    hasOwnValue(key) {
+        return key in this._value;
     }
 }
 class NullContext extends Context {
@@ -208,9 +208,6 @@ class CompositeContextKeyChangeEvent {
         return this.events.every(evt => evt.allKeysContainedIn(keys));
     }
 }
-function allEventKeysInContext(event, context) {
-    return event.allKeysContainedIn(new Set(Object.keys(context)));
-}
 class AbstractContextKeyService extends Disposable {
     get onDidChangeContext() { return this._onDidChangeContext.event; }
     constructor(myContextId) {
@@ -333,7 +330,7 @@ let ContextKeyService = class ContextKeyService extends AbstractContextKeyServic
                 if (getActiveWindow().document === ownerDocument) {
                     this.inputFocusedContext.set(activeElementIsInput());
                 }
-                tracker.dispose();
+                disposables.clear();
             }, undefined, disposables);
         }
     }
@@ -380,8 +377,7 @@ class ScopedContextKeyService extends AbstractContextKeyService {
         // Forward parent events to this listener. Parent will change.
         this._parentChangeListener.value = this._parent.onDidChangeContext(e => {
             const thisContainer = this._parent.getContextValuesContainer(this._myContextId);
-            const thisContextValues = thisContainer.value;
-            if (!allEventKeysInContext(e, thisContextValues)) {
+            if (!e.allKeysContainedIn({ has: key => thisContainer.hasOwnValue(key) })) {
                 this._onDidChangeContext.fire(e);
             }
         });
@@ -390,6 +386,9 @@ class ScopedContextKeyService extends AbstractContextKeyService {
         if (this._isDisposed) {
             return;
         }
+        // Clear the parent change listener before disposeContext to avoid
+        // forwarding parent events after this service has begun tearing down.
+        this._parentChangeListener.clear();
         this._parent.disposeContext(this._myContextId);
         this._domNode.removeAttribute(KEYBINDING_CONTEXT_ATTR);
         super.dispose();
@@ -407,9 +406,9 @@ class ScopedContextKeyService extends AbstractContextKeyService {
         return this._parent.createChildContext(parentContextId);
     }
     disposeContext(contextId) {
-        if (this._isDisposed) {
-            return;
-        }
+        // Always forward to parent even after disposal — a child context may
+        // be disposed after us and must still reach the root ContextKeyService
+        // to delete its entry from _contexts.
         this._parent.disposeContext(contextId);
     }
 }
@@ -448,7 +447,7 @@ CommandsRegistry.registerCommand({
         return [...RawContextKey.all()].sort((a, b) => a.key.localeCompare(b.key));
     },
     metadata: {
-        description: localize(1674, "A command that returns information about context keys"),
+        description: localize(1779, "A command that returns information about context keys"),
         args: []
     }
 });

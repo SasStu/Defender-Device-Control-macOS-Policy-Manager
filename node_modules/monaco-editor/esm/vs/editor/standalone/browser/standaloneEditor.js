@@ -29,6 +29,7 @@ import { IKeybindingService } from '../../../platform/keybinding/common/keybindi
 import { IMarkerService } from '../../../platform/markers/common/markers.js';
 import { IOpenerService } from '../../../platform/opener/common/opener.js';
 import { MultiDiffEditorWidget } from '../../browser/widget/multiDiffEditor/multiDiffEditorWidget.js';
+import { IWebWorkerService } from '../../../platform/webWorker/browser/webWorkerService.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -89,7 +90,7 @@ function createDiffEditor(domElement, options, override) {
 }
 function createMultiFileDiffEditor(domElement, override) {
     const instantiationService = StandaloneServices.initialize(override || {});
-    return new MultiDiffEditorWidget(domElement, {}, instantiationService);
+    return new MultiDiffEditorWidget(domElement, {}, { variant: 'noCardsNonCompact' }, instantiationService);
 }
 /**
  * Add a command.
@@ -268,7 +269,7 @@ function onDidChangeModelLanguage(listener) {
  * Specify an AMD module to load that will `create` an object that will be proxied.
  */
 function createWebWorker(opts) {
-    return createWebWorker$1(StandaloneServices.get(IModelService), opts);
+    return createWebWorker$1(StandaloneServices.get(IModelService), StandaloneServices.get(IWebWorkerService), opts);
 }
 /**
  * Colorize the contents of `domNode` using attribute `data-lang`.

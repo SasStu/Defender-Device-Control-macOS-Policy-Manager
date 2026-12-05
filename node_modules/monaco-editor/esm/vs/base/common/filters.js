@@ -1,11 +1,15 @@
 import { LRUCache } from './map.js';
 import { getKoreanAltChars } from './naturalLanguage/korean.js';
+import { tryNormalizeToBase } from './normalization.js';
 import { startsWithIgnoreCase, isEmojiImprecise, convertSimple2RegExpPattern } from './strings.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+/** Shared matches for an empty query. Neither the array nor its position may be mutated. */
+const emptyMatches = [Object.freeze({ start: 0, end: 0 })];
+Object.freeze(emptyMatches);
 // Combined filters
 /**
  * @returns A filter which combines the provided set
@@ -45,7 +49,28 @@ function _matchesPrefix(ignoreCase, word, wordToMatchAgainst) {
 }
 // Contiguous Substring
 function matchesContiguousSubString(word, wordToMatchAgainst) {
+    if (word.length === 0) {
+        return emptyMatches;
+    }
+    if (word.length > wordToMatchAgainst.length) {
+        return null;
+    }
     const index = wordToMatchAgainst.toLowerCase().indexOf(word.toLowerCase());
+    if (index === -1) {
+        return null;
+    }
+    return [{ start: index, end: index + word.length }];
+}
+function matchesBaseContiguousSubString(word, wordToMatchAgainst) {
+    if (word.length === 0) {
+        return emptyMatches;
+    }
+    if (word.length > wordToMatchAgainst.length) {
+        return null;
+    }
+    word = tryNormalizeToBase(word);
+    wordToMatchAgainst = tryNormalizeToBase(wordToMatchAgainst);
+    const index = wordToMatchAgainst.indexOf(word);
     if (index === -1) {
         return null;
     }
@@ -53,6 +78,9 @@ function matchesContiguousSubString(word, wordToMatchAgainst) {
 }
 // Substring
 function matchesSubString(word, wordToMatchAgainst) {
+    if (word.length > wordToMatchAgainst.length) {
+        return null;
+    }
     return _matchesSubString(word.toLowerCase(), wordToMatchAgainst.toLowerCase(), 0, 0);
 }
 function _matchesSubString(word, wordToMatchAgainst, i, j) {
@@ -90,7 +118,7 @@ function isWhitespace(code) {
         || code === 13 /* CharCode.CarriageReturn */);
 }
 const wordSeparators = new Set();
-// These are chosen as natural word separators based on writen text.
+// These are chosen as natural word separators based on written text.
 // It is a subset of the word separators used by the monaco editor.
 '()[]{}<>`\'"-/;:,.?!'
     .split('')
@@ -266,10 +294,15 @@ function matchesWords(word, target, contiguous = false) {
     }
     let result = null;
     let targetIndex = 0;
-    word = word.toLowerCase();
-    target = target.toLowerCase();
+    word = tryNormalizeToBase(word);
+    target = tryNormalizeToBase(target);
+    // Memoize recursive calls within a single top-level invocation. Because word
+    // separators are treated as an equivalence class by `charactersMatch`, the
+    // recursion in `_matchesWords` can otherwise explode exponentially for inputs
+    // like `editor.action` against targets that contain many separators.
+    const memo = new Map();
     while (targetIndex < target.length) {
-        result = _matchesWords(word, target, 0, targetIndex, contiguous);
+        result = _matchesWords(word, target, 0, targetIndex, contiguous, memo);
         if (result !== null) {
             break;
         }
@@ -277,15 +310,36 @@ function matchesWords(word, target, contiguous = false) {
     }
     return result;
 }
-function _matchesWords(word, target, wordIndex, targetIndex, contiguous) {
-    let targetIndexOffset = 0;
+function cloneMatches(matches) {
+    if (matches === null) {
+        return null;
+    }
+    const result = [];
+    for (const m of matches) {
+        result.push({ start: m.start, end: m.end });
+    }
+    return result;
+}
+function _matchesWords(word, target, wordIndex, targetIndex, contiguous, memo) {
     if (wordIndex === word.length) {
         return [];
     }
     else if (targetIndex === target.length) {
         return null;
     }
-    else if (!charactersMatch(word.charCodeAt(wordIndex), target.charCodeAt(targetIndex))) {
+    const memoKey = wordIndex * (target.length + 1) + targetIndex;
+    const cached = memo.get(memoKey);
+    if (cached !== undefined) {
+        // Caller (`join`) mutates the returned array, so always return a clone.
+        return cloneMatches(cached);
+    }
+    const computed = _matchesWordsCompute(word, target, wordIndex, targetIndex, contiguous, memo);
+    memo.set(memoKey, cloneMatches(computed));
+    return computed;
+}
+function _matchesWordsCompute(word, target, wordIndex, targetIndex, contiguous, memo) {
+    let targetIndexOffset = 0;
+    if (!charactersMatch(word.charCodeAt(wordIndex), target.charCodeAt(targetIndex))) {
         // Verify alternate characters before exiting
         const altChars = getAlternateCodes(word.charCodeAt(wordIndex));
         if (!altChars) {
@@ -300,10 +354,10 @@ function _matchesWords(word, target, wordIndex, targetIndex, contiguous) {
     }
     let result = null;
     let nextWordIndex = targetIndex + targetIndexOffset + 1;
-    result = _matchesWords(word, target, wordIndex + 1, nextWordIndex, contiguous);
+    result = _matchesWords(word, target, wordIndex + 1, nextWordIndex, contiguous, memo);
     if (!contiguous) {
         while (!result && (nextWordIndex = nextWord(target, nextWordIndex)) < target.length) {
-            result = _matchesWords(word, target, wordIndex + 1, nextWordIndex, contiguous);
+            result = _matchesWords(word, target, wordIndex + 1, nextWordIndex, contiguous, memo);
             nextWordIndex++;
         }
     }
@@ -342,6 +396,9 @@ const fuzzyRegExpCache = new LRUCache(10000); // bounded to 10000 elements
 function matchesFuzzy(word, wordToMatchAgainst, enableSeparateSubstringMatching = false) {
     if (typeof word !== 'string' || typeof wordToMatchAgainst !== 'string') {
         return null; // return early for invalid input
+    }
+    if (word.length === 0) {
+        return emptyMatches;
     }
     // Form RegExp for wildcard matches
     let regexp = fuzzyRegExpCache.get(word);
@@ -739,4 +796,4 @@ function nextTypoPermutation(pattern, patternPos) {
 }
 //#endregion
 
-export { FuzzyScore, FuzzyScoreOptions, anyScore, createMatches, fuzzyScore, fuzzyScoreGracefulAggressive, isPatternInWord, isUpper, matchesCamelCase, matchesContiguousSubString, matchesFuzzy, matchesFuzzy2, matchesPrefix, matchesSubString, matchesWords, or };
+export { FuzzyScore, FuzzyScoreOptions, anyScore, createMatches, emptyMatches, fuzzyScore, fuzzyScoreGracefulAggressive, isPatternInWord, isUpper, matchesBaseContiguousSubString, matchesCamelCase, matchesContiguousSubString, matchesFuzzy, matchesFuzzy2, matchesPrefix, matchesSubString, matchesWords, or };

@@ -2,7 +2,7 @@ import { decodeKeybinding } from '../../../base/common/keybindings.js';
 import { OS } from '../../../base/common/platform.js';
 import { CommandsRegistry } from '../../commands/common/commands.js';
 import { Registry } from '../../registry/common/platform.js';
-import { DisposableStore, combinedDisposable, toDisposable } from '../../../base/common/lifecycle.js';
+import { DisposableStore, toDisposable, combinedDisposable } from '../../../base/common/lifecycle.js';
 import { LinkedList } from '../../../base/common/linkedList.js';
 
 /*---------------------------------------------------------------------------------------------
@@ -15,19 +15,17 @@ import { LinkedList } from '../../../base/common/linkedList.js';
 class KeybindingsRegistryImpl {
     constructor() {
         this._coreKeybindings = new LinkedList();
+        this._coreKeybindingRules = new LinkedList();
         this._extensionKeybindings = [];
         this._cachedMergedKeybindings = null;
     }
-    /**
-     * Take current platform into account and reduce to primary & secondary.
-     */
-    static bindToCurrentPlatform(kb) {
-        if (OS === 1 /* OperatingSystem.Windows */) {
+    static bindToPlatform(kb, os) {
+        if (os === 1 /* OperatingSystem.Windows */) {
             if (kb && kb.win) {
                 return kb.win;
             }
         }
-        else if (OS === 2 /* OperatingSystem.Macintosh */) {
+        else if (os === 2 /* OperatingSystem.Macintosh */) {
             if (kb && kb.mac) {
                 return kb.mac;
             }
@@ -39,13 +37,19 @@ class KeybindingsRegistryImpl {
         }
         return kb;
     }
+    /**
+     * Take current platform into account and reduce to primary & secondary.
+     */
+    static bindToCurrentPlatform(kb) {
+        return KeybindingsRegistryImpl.bindToPlatform(kb, OS);
+    }
     registerKeybindingRule(rule) {
         const actualKb = KeybindingsRegistryImpl.bindToCurrentPlatform(rule);
         const result = new DisposableStore();
         if (actualKb && actualKb.primary) {
             const kk = decodeKeybinding(actualKb.primary, OS);
             if (kk) {
-                result.add(this._registerDefaultKeybinding(kk, rule.id, rule.args, rule.weight, 0, rule.when));
+                result.add(this._registerDefaultKeybinding(kk, rule.id, rule.args, rule.weight, 0, rule.when, rule.systemWide));
             }
         }
         if (actualKb && Array.isArray(actualKb.secondary)) {
@@ -53,16 +57,18 @@ class KeybindingsRegistryImpl {
                 const k = actualKb.secondary[i];
                 const kk = decodeKeybinding(k, OS);
                 if (kk) {
-                    result.add(this._registerDefaultKeybinding(kk, rule.id, rule.args, rule.weight, -i - 1, rule.when));
+                    result.add(this._registerDefaultKeybinding(kk, rule.id, rule.args, rule.weight, -i - 1, rule.when, rule.systemWide));
                 }
             }
         }
+        const removeRule = this._coreKeybindingRules.push(rule);
+        result.add(toDisposable(() => { removeRule(); }));
         return result;
     }
     registerCommandAndKeybindingRule(desc) {
         return combinedDisposable(this.registerKeybindingRule(desc), CommandsRegistry.registerCommand(desc));
     }
-    _registerDefaultKeybinding(keybinding, commandId, commandArgs, weight1, weight2, when) {
+    _registerDefaultKeybinding(keybinding, commandId, commandArgs, weight1, weight2, when, systemWide) {
         const remove = this._coreKeybindings.push({
             keybinding: keybinding,
             command: commandId,
@@ -71,7 +77,8 @@ class KeybindingsRegistryImpl {
             weight1: weight1,
             weight2: weight2,
             extensionId: null,
-            isBuiltinExtension: false
+            isBuiltinExtension: false,
+            systemWide
         });
         this._cachedMergedKeybindings = null;
         return toDisposable(() => {

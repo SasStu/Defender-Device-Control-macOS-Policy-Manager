@@ -23,15 +23,21 @@ class DropdownMenuActionViewItem extends BaseActionViewItem {
         this.actionItem = container;
         const labelRenderer = (el) => {
             this.element = append(el, $('a.action-label'));
+            this.setAriaLabelAttributes(this.element);
             return this.renderLabel(this.element);
         };
         const isActionsArray = Array.isArray(this.menuActionsOrProvider);
         const options = {
             contextMenuProvider: this.contextMenuProvider,
             labelRenderer: labelRenderer,
+            isEnabled: () => this.action.enabled,
             menuAsChild: this.options.menuAsChild,
+            menuAsPopover: this.options.menuAsPopover,
             actions: isActionsArray ? this.menuActionsOrProvider : undefined,
             actionProvider: isActionsArray ? undefined : this.menuActionsOrProvider,
+            menuClassName: this.options.menuClassName,
+            closeAnimation: this.options.closeAnimation,
+            getAnchor: this.options.getAnchor,
             skipTelemetry: this.options.skipTelemetry
         };
         this.dropdownMenu = this._register(new DropdownMenu(container, options));
@@ -75,6 +81,12 @@ class DropdownMenuActionViewItem extends BaseActionViewItem {
         }
         return null;
     }
+    setAriaLabelAttributes(element) {
+        element.setAttribute('role', 'button');
+        element.setAttribute('aria-haspopup', 'true');
+        element.setAttribute('aria-expanded', 'false');
+        element.ariaLabel = this._action.label || '';
+    }
     getTooltip() {
         let title = null;
         if (this.action.tooltip) {
@@ -103,6 +115,7 @@ class DropdownMenuActionViewItem extends BaseActionViewItem {
         const disabled = !this.action.enabled;
         this.actionItem?.classList.toggle('disabled', disabled);
         this.element?.classList.toggle('disabled', disabled);
+        this.element?.setAttribute('aria-disabled', String(disabled));
     }
 }
 

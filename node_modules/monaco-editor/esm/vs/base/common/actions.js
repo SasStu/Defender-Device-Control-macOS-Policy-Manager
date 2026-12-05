@@ -1,11 +1,16 @@
 import { Emitter } from './event.js';
 import { Disposable } from './lifecycle.js';
+import { isWindows, isLinux } from './platform.js';
 import { localize } from '../../nls.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
+function getActionForAltMode(action, modifiers) {
+    const useAlternative = modifiers.altKey || ((isWindows || isLinux) && modifiers.shiftKey);
+    return useAlternative && action.enabled && action.alt?.enabled ? action.alt : action;
+}
 /**
  * A concrete implementation of {@link IAction}.
  *
@@ -118,15 +123,14 @@ class ActionRunner extends Disposable {
         await action.run(context);
     }
 }
+/**
+ * Separates groups of actions.
+ *
+ * A separator with a {@link Separator.label label} introduces the actions after it with a
+ * non-interactive header. Menus render the label as a section header and native menus as a
+ * disabled item, while toolbars show a plain separator.
+ */
 class Separator {
-    constructor() {
-        this.id = Separator.ID;
-        this.label = '';
-        this.tooltip = '';
-        this.class = 'separator';
-        this.enabled = false;
-        this.checked = false;
-    }
     /**
      * Joins all non-empty lists of actions with separators.
      */
@@ -143,26 +147,54 @@ class Separator {
         }
         return out;
     }
+    /**
+     * Removes leading, trailing, and consecutive duplicate separators in-place and returns the actions.
+     */
+    static clean(actions) {
+        while (actions.length > 0 && actions[0].id === Separator.ID) {
+            actions.shift();
+        }
+        while (actions.length > 0 && actions[actions.length - 1].id === Separator.ID) {
+            actions.pop();
+        }
+        for (let i = actions.length - 2; i >= 0; i--) {
+            if (actions[i].id === Separator.ID && actions[i + 1].id === Separator.ID) {
+                actions.splice(i + 1, 1);
+            }
+        }
+        return actions;
+    }
     static { this.ID = 'vs.actions.separator'; }
+    /**
+     * @param label An optional header shown above the actions that follow the separator.
+     */
+    constructor(label = '') {
+        this.label = label;
+        this.id = Separator.ID;
+        this.tooltip = '';
+        this.class = 'separator';
+        this.enabled = false;
+        this.checked = undefined;
+    }
     async run() { }
 }
 class SubmenuAction {
     get actions() { return this._actions; }
-    constructor(id, label, actions, cssClass) {
+    constructor(id, label, actions, cssClass, checked) {
         this.tooltip = '';
         this.enabled = true;
-        this.checked = undefined;
         this.id = id;
         this.label = label;
         this.class = cssClass;
         this._actions = actions;
+        this.checked = checked;
     }
     async run() { }
 }
 class EmptySubmenuAction extends Action {
     static { this.ID = 'vs.actions.empty'; }
     constructor() {
-        super(EmptySubmenuAction.ID, localize(28, '(empty)'), undefined, false);
+        super(EmptySubmenuAction.ID, localize(32, '(empty)'), undefined, false);
     }
 }
 function toAction(props) {
@@ -173,8 +205,9 @@ function toAction(props) {
         class: props.class,
         enabled: props.enabled ?? true,
         checked: props.checked,
+        ...(props.alt ? { alt: props.alt } : {}),
         run: async (...args) => props.run(...args),
     };
 }
 
-export { Action, ActionRunner, EmptySubmenuAction, Separator, SubmenuAction, toAction };
+export { Action, ActionRunner, EmptySubmenuAction, Separator, SubmenuAction, getActionForAltMode, toAction };

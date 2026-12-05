@@ -1,8 +1,8 @@
-import { onUnexpectedError } from './errors.js';
+import { onUnexpectedExternalError } from './errors.js';
 import { isWeb, isNative, webWorkerOrigin } from './platform.js';
 import { equalsIgnoreCase, startsWithIgnoreCase } from './strings.js';
 import { URI } from './uri.js';
-import { posix } from './path.js';
+import { posix, join } from './path.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -31,6 +31,7 @@ var Schemas;
      * An embedded code snippet.
      */
     Schemas.walkThroughSnippet = 'walkThroughSnippet';
+    Schemas.vscodeOnboardingSample = 'vscode-onboarding-sample';
     Schemas.http = 'http';
     Schemas.https = 'https';
     Schemas.file = 'file';
@@ -43,6 +44,7 @@ var Schemas;
     Schemas.vscodeManagedRemoteResource = 'vscode-managed-remote-resource';
     Schemas.vscodeUserData = 'vscode-userdata';
     Schemas.vscodeCustomEditor = 'vscode-custom-editor';
+    Schemas.vscodeWindowCanvas = 'vscode-window-canvas';
     Schemas.vscodeNotebookCell = 'vscode-notebook-cell';
     Schemas.vscodeNotebookCellMetadata = 'vscode-notebook-cell-metadata';
     Schemas.vscodeNotebookCellMetadataDiff = 'vscode-notebook-cell-metadata-diff';
@@ -53,6 +55,8 @@ var Schemas;
     Schemas.vscodeSettings = 'vscode-settings';
     Schemas.vscodeWorkspaceTrust = 'vscode-workspace-trust';
     Schemas.vscodeTerminal = 'vscode-terminal';
+    /** Scheme used for the image carousel editor. */
+    Schemas.vscodeImageCarousel = 'vscode-image-carousel';
     /** Scheme used for code blocks in chat. */
     Schemas.vscodeChatCodeBlock = 'vscode-chat-code-block';
     /** Scheme used for LHS of code compare (aka diff) blocks in chat. */
@@ -61,8 +65,16 @@ var Schemas;
     Schemas.vscodeChatEditor = 'vscode-chat-editor';
     /** Scheme used for the chat input part */
     Schemas.vscodeChatInput = 'chatSessionInput';
+    /** Scheme used for the Agents window new-session composer input */
+    Schemas.sessionsChatInput = 'sessions-chat';
     /** Scheme used for local chat session content */
     Schemas.vscodeLocalChatSession = 'vscode-chat-session';
+    /** Scheme used for read-only resources owned by a chat response or attachment */
+    Schemas.vscodeChatResponseResource = 'vscode-chat-response-resource';
+    /** Scheme used for Agent Host terminal channels. */
+    Schemas.agentHostTerminal = 'agenthost-terminal';
+    /** Scheme used for subscription-backed Agent Host terminal output editors. */
+    Schemas.vscodeChatTerminalOutput = 'vscode-chat-terminal-output';
     /**
      * Scheme used internally for webviews that aren't linked to a resource (i.e. not custom editors)
      */
@@ -71,6 +83,10 @@ var Schemas;
      * Scheme used for loading the wrapper html and script in webviews.
      */
     Schemas.vscodeWebview = 'vscode-webview';
+    /**
+     * Scheme used for integrated browser tabs using WebContentsView.
+     */
+    Schemas.vscodeBrowser = 'vscode-browser';
     /**
      * Scheme used for extension pages
      */
@@ -88,6 +104,10 @@ var Schemas;
      * Scheme used vs live share
      */
     Schemas.vsls = 'vsls';
+    /**
+     * Scheme used by the built-in git extension for resources at a specific revision
+     */
+    Schemas.git = 'git';
     /**
      * Scheme used for the Source Control commit input's text document
      */
@@ -151,7 +171,7 @@ class RemoteAuthoritiesImpl {
                 return this._delegate(uri);
             }
             catch (err) {
-                onUnexpectedError(err);
+                onUnexpectedExternalError(err);
                 return uri;
             }
         }
@@ -177,7 +197,24 @@ class RemoteAuthoritiesImpl {
 const RemoteAuthorities = new RemoteAuthoritiesImpl();
 const VSCODE_AUTHORITY = 'vscode-app';
 class FileAccessImpl {
+    constructor() {
+        this.browserUriProviders = new Map();
+    }
     static { this.FALLBACK_AUTHORITY = VSCODE_AUTHORITY; }
+    /** Resolves filesystem resources, including scoped object URLs on web hosts without a resource endpoint. */
+    resolveBrowserUri(uri) {
+        return this.browserUriProviders.get(uri.scheme)?.resolve(uri);
+    }
+    /**
+     * Returns a URI to use in contexts where the browser is responsible
+     * for loading (e.g. fetch()) or when used within the DOM.
+     *
+     * **Note:** use `dom.ts#asCSSUrl` whenever the URL is to be used in CSS context.
+     */
+    asBrowserUri(resourcePath) {
+        const uri = this.toUri(resourcePath);
+        return this.uriToBrowserUri(uri);
+    }
     /**
      * Returns a URI to use in contexts where the browser is responsible
      * for loading (e.g. fetch()) or when used within the DOM.
@@ -185,6 +222,10 @@ class FileAccessImpl {
      * **Note:** use `dom.ts#asCSSUrl` whenever the URL is to be used in CSS context.
      */
     uriToBrowserUri(uri) {
+        const provider = this.browserUriProviders.get(uri.scheme);
+        if (provider?.uriToBrowserUri) {
+            return provider.uriToBrowserUri(uri);
+        }
         // Handle remote URIs via `RemoteAuthorities`
         if (uri.scheme === Schemas.vscodeRemote) {
             return RemoteAuthorities.rewrite(uri);
@@ -210,6 +251,22 @@ class FileAccessImpl {
             });
         }
         return uri;
+    }
+    toUri(uriOrModule) {
+        if (URI.isUri(uriOrModule)) {
+            return uriOrModule;
+        }
+        if (globalThis._VSCODE_FILE_ROOT) {
+            const rootUriOrPath = globalThis._VSCODE_FILE_ROOT;
+            // File URL (with scheme)
+            if (/^\w[\w\d+.-]*:\/\//.test(rootUriOrPath)) {
+                return URI.joinPath(URI.parse(rootUriOrPath, true), uriOrModule);
+            }
+            // File Path (no scheme)
+            const modulePath = join(rootUriOrPath, uriOrModule);
+            return URI.file(modulePath);
+        }
+        throw new Error('Cannot determine URI for module id!');
     }
 }
 const FileAccess = new FileAccessImpl();
@@ -248,7 +305,6 @@ var COI;
      * isn't enabled the current context
      */
     function addSearchParam(urlOrSearch, coop, coep) {
-        // eslint-disable-next-line local/code-no-any-casts
         if (!globalThis.crossOriginIsolated) {
             // depends on the current context being COI
             return;

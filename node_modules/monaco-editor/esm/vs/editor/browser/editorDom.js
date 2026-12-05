@@ -7,6 +7,7 @@ import { Disposable, DisposableMap, DisposableStore } from '../../base/common/li
 import { asCssVariable } from '../../platform/theme/common/colorUtils.js';
 import '../../platform/theme/common/colors/baseColors.js';
 import '../../platform/theme/common/colors/chartsColors.js';
+import '../../platform/theme/common/colors/confettiColors.js';
 import '../../platform/theme/common/colors/editorColors.js';
 import '../../platform/theme/common/colors/inputColors.js';
 import '../../platform/theme/common/colors/listColors.js';
@@ -97,13 +98,28 @@ function createCoordinatesRelativeToEditor(editorViewDomNode, editorPagePosition
     return new CoordinatesRelativeToEditor(relativeX, relativeY);
 }
 class EditorMouseEvent extends StandardMouseEvent {
+    /**
+     * Editor's coordinates relative to the whole document.
+     */
+    get editorPos() {
+        this._editorPos ??= createEditorPagePosition(this._editorViewDomNode);
+        return this._editorPos;
+    }
+    /**
+     * Coordinates relative to the (top;left) of the editor.
+     * *NOTE*: These coordinates are preferred because they take into account transformations applied to the editor.
+     * *NOTE*: These coordinates could be negative if the mouse position is outside the editor.
+    */
+    get relativePos() {
+        this._relativePos ??= createCoordinatesRelativeToEditor(this._editorViewDomNode, this.editorPos, this.pos);
+        return this._relativePos;
+    }
     constructor(e, isFromPointerCapture, editorViewDomNode) {
         super(getWindow(editorViewDomNode), e);
         this._editorMouseEventBrand = undefined;
         this.isFromPointerCapture = isFromPointerCapture;
         this.pos = new PageCoordinates(this.posx, this.posy);
-        this.editorPos = createEditorPagePosition(editorViewDomNode);
-        this.relativePos = createCoordinatesRelativeToEditor(editorViewDomNode, this.editorPos, this.pos);
+        this._editorViewDomNode = editorViewDomNode;
     }
 }
 class EditorMouseEventFactory {

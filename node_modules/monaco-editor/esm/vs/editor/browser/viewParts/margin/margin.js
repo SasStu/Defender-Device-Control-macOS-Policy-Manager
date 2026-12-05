@@ -17,7 +17,7 @@ class Margin extends ViewPart {
     constructor(context) {
         super(context);
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this._canUseLayerHinting = !options.get(39 /* EditorOption.disableLayerHinting */);
         this._contentLeft = layoutInfo.contentLeft;
         this._glyphMarginLeft = layoutInfo.glyphMarginLeft;
@@ -31,16 +31,13 @@ class Margin extends ViewPart {
         this._glyphMarginBackgroundDomNode.setClassName(Margin.CLASS_NAME);
         this._domNode.appendChild(this._glyphMarginBackgroundDomNode);
     }
-    dispose() {
-        super.dispose();
-    }
     getDomNode() {
         return this._domNode;
     }
     // --- begin event handlers
     onConfigurationChanged(e) {
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this._canUseLayerHinting = !options.get(39 /* EditorOption.disableLayerHinting */);
         this._contentLeft = layoutInfo.contentLeft;
         this._glyphMarginLeft = layoutInfo.glyphMarginLeft;

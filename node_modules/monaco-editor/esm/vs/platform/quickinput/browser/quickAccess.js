@@ -2,6 +2,7 @@ import { DeferredPromise } from '../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../base/common/cancellation.js';
 import { Event } from '../../../base/common/event.js';
 import { Disposable, toDisposable, isDisposable, DisposableStore } from '../../../base/common/lifecycle.js';
+import { IContextKeyService } from '../../contextkey/common/contextkey.js';
 import { IInstantiationService } from '../../instantiation/common/instantiation.js';
 import { Extensions, DefaultQuickAccessFilterValue } from '../common/quickAccess.js';
 import { IQuickInputService, ItemActivation } from '../common/quickInput.js';
@@ -21,10 +22,11 @@ var __param = (undefined && undefined.__param) || function (paramIndex, decorato
     return function (target, key) { decorator(target, key, paramIndex); }
 };
 let QuickAccessController = class QuickAccessController extends Disposable {
-    constructor(quickInputService, instantiationService) {
+    constructor(quickInputService, instantiationService, contextKeyService) {
         super();
         this.quickInputService = quickInputService;
         this.instantiationService = instantiationService;
+        this.contextKeyService = contextKeyService;
         this.registry = Registry.as(Extensions.Quickaccess);
         this.mapProviderToDescriptor = new Map();
         this.lastAcceptedPickerValues = new Map();
@@ -43,7 +45,7 @@ let QuickAccessController = class QuickAccessController extends Disposable {
     }
     doShowOrPick(value, pick, options) {
         // Find provider for the value to show
-        const [provider, descriptor] = this.getOrInstantiateProvider(value, options?.enabledProviderPrefixes);
+        const [provider, descriptor] = this.getOrInstantiateProvider(value, options?.enabledProviderPrefixes, options?.providerPrefix);
         // Return early if quick access is already showing on that same prefix
         const visibleQuickAccess = this.visibleQuickAccess;
         const visibleDescriptor = visibleQuickAccess?.descriptor;
@@ -92,6 +94,8 @@ let QuickAccessController = class QuickAccessController extends Disposable {
         picker.value = value;
         this.adjustValueSelection(picker, descriptor, options);
         picker.placeholder = options?.placeholder ?? descriptor?.placeholder;
+        picker.anchor = options?.anchor;
+        picker.anchorPosition = options?.anchorPosition;
         picker.quickNavigate = options?.quickNavigateConfiguration;
         picker.hideInput = !!picker.quickNavigate && !visibleQuickAccess; // only hide input if there was no picker opened already
         if (typeof options?.itemActivation === 'number' || options?.quickNavigateConfiguration) {
@@ -166,10 +170,11 @@ let QuickAccessController = class QuickAccessController extends Disposable {
         // Whenever the value changes, check if the provider has
         // changed and if so - re-create the picker from the beginning
         disposables.add(picker.onDidChangeValue(value => {
-            const [providerForValue] = this.getOrInstantiateProvider(value, options?.enabledProviderPrefixes);
+            const [providerForValue] = this.getOrInstantiateProvider(value, options?.enabledProviderPrefixes, options?.providerPrefix);
             if (providerForValue !== provider) {
                 this.show(value, {
                     enabledProviderPrefixes: options?.enabledProviderPrefixes,
+                    providerPrefix: options?.providerPrefix,
                     // do not rewrite value from user typing!
                     preserveValue: true,
                     // persist the value of the providerOptions from the original showing
@@ -188,8 +193,8 @@ let QuickAccessController = class QuickAccessController extends Disposable {
         }
         return disposables;
     }
-    getOrInstantiateProvider(value, enabledProviderPrefixes) {
-        const providerDescriptor = this.registry.getQuickAccessProvider(value);
+    getOrInstantiateProvider(value, enabledProviderPrefixes, providerPrefix) {
+        const providerDescriptor = this.registry.getQuickAccessProvider(providerPrefix ?? value, this.contextKeyService);
         if (!providerDescriptor || enabledProviderPrefixes && !enabledProviderPrefixes?.includes(providerDescriptor.prefix)) {
             return [undefined, undefined];
         }
@@ -203,7 +208,8 @@ let QuickAccessController = class QuickAccessController extends Disposable {
 };
 QuickAccessController = __decorate([
     __param(0, IQuickInputService),
-    __param(1, IInstantiationService)
+    __param(1, IInstantiationService),
+    __param(2, IContextKeyService)
 ], QuickAccessController);
 
 export { QuickAccessController };

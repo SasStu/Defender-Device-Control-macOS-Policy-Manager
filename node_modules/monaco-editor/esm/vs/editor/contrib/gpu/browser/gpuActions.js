@@ -22,7 +22,7 @@ class DebugEditorGpuRendererAction extends EditorAction {
     constructor() {
         super({
             id: 'editor.action.debugEditorGpuRenderer',
-            label: localize2(1101, "Developer: Debug Editor GPU Renderer"),
+            label: localize2(1166, "Developer: Debug Editor GPU Renderer"),
             // TODO: Why doesn't `ContextKeyExpr.equals('config:editor.experimentalGpuAcceleration', 'on')` work?
             precondition: ContextKeyExpr.true(),
         });
@@ -32,15 +32,15 @@ class DebugEditorGpuRendererAction extends EditorAction {
         const quickInputService = accessor.get(IQuickInputService);
         const choice = await quickInputService.pick([
             {
-                label: localize(1098, "Log Texture Atlas Stats"),
+                label: localize(1163, "Log Texture Atlas Stats"),
                 id: 'logTextureAtlasStats',
             },
             {
-                label: localize(1099, "Save Texture Atlas"),
+                label: localize(1164, "Save Texture Atlas"),
                 id: 'saveTextureAtlas',
             },
             {
-                label: localize(1100, "Draw Glyph"),
+                label: localize(1165, "Draw Glyph"),
                 id: 'drawGlyph',
             },
         ], { canPickMany: false });

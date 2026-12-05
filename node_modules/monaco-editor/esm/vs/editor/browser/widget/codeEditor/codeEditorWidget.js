@@ -1,4 +1,4 @@
-import '../../services/markerDecorations.js';
+import '../../services/contribution.js';
 import { DragAndDropObserver, getWindow, scheduleAtNextAnimationFrame } from '../../../../base/browser/dom.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
 import { createEventDeliveryQueue, Emitter } from '../../../../base/common/event.js';
@@ -7,7 +7,6 @@ import { Schemas } from '../../../../base/common/network.js';
 import './editor.css';
 import { applyFontInfo } from '../../config/domFontInfo.js';
 import { EditorConfiguration } from '../../config/editorConfiguration.js';
-import { TabFocus } from '../../config/tabFocus.js';
 import { EditorExtensionsRegistry } from '../../editorExtensions.js';
 import { ICodeEditorService } from '../../services/codeEditorService.js';
 import { View } from '../../view.js';
@@ -36,9 +35,11 @@ import { IContextKeyService } from '../../../../platform/contextkey/common/conte
 import { IInstantiationService } from '../../../../platform/instantiation/common/instantiation.js';
 import { ServiceCollection } from '../../../../platform/instantiation/common/serviceCollection.js';
 import { Severity, INotificationService } from '../../../../platform/notification/common/notification.js';
+import { NotificationText } from '../../../../platform/notification/common/notificationMessage.js';
 import '../../../../platform/theme/common/colorUtils.js';
 import '../../../../platform/theme/common/colors/baseColors.js';
 import '../../../../platform/theme/common/colors/chartsColors.js';
+import '../../../../platform/theme/common/colors/confettiColors.js';
 import { editorErrorForeground, editorWarningForeground, editorInfoForeground, editorHintForeground } from '../../../../platform/theme/common/colors/editorColors.js';
 import '../../../../platform/theme/common/colors/inputColors.js';
 import '../../../../platform/theme/common/colors/listColors.js';
@@ -51,6 +52,7 @@ import { IThemeService, registerThemingParticipant } from '../../../../platform/
 import { MenuId } from '../../../../platform/actions/common/actions.js';
 import { TextModelEditSource, EditSources } from '../../../common/textModelEditSource.js';
 import { isObject } from '../../../../base/common/types.js';
+import { IUserInteractionService } from '../../../../platform/userInteraction/browser/userInteractionService.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -80,7 +82,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         return this._configuration.contextMenuId;
     }
     get contextKeyService() { return this._contextKeyService; }
-    constructor(domElement, _options, codeEditorWidgetOptions, instantiationService, codeEditorService, commandService, contextKeyService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService) {
+    constructor(domElement, _options, codeEditorWidgetOptions, instantiationService, codeEditorService, commandService, contextKeyService, themeService, notificationService, accessibilityService, languageConfigurationService, languageFeaturesService, userInteractionService) {
         super();
         this.languageConfigurationService = languageConfigurationService;
         //#region Eventing
@@ -134,6 +136,12 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         this.onDidCompositionEnd = this._onDidCompositionEnd.event;
         this._onDidPaste = this._register(new InteractionEmitter(this._contributions, this._deliveryQueue));
         this.onDidPaste = this._onDidPaste.event;
+        this._onWillCopy = this._register(new InteractionEmitter(this._contributions, this._deliveryQueue));
+        this.onWillCopy = this._onWillCopy.event;
+        this._onWillCut = this._register(new InteractionEmitter(this._contributions, this._deliveryQueue));
+        this.onWillCut = this._onWillCut.event;
+        this._onWillPaste = this._register(new InteractionEmitter(this._contributions, this._deliveryQueue));
+        this.onWillPaste = this._onWillPaste.event;
         this._onMouseUp = this._register(new InteractionEmitter(this._contributions, this._deliveryQueue));
         this.onMouseUp = this._onMouseUp.event;
         this._onMouseDown = this._register(new InteractionEmitter(this._contributions, this._deliveryQueue));
@@ -181,6 +189,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         codeEditorService.willCreateCodeEditor();
         const options = { ..._options };
         this._domElement = domElement;
+        this._userInteractionService = userInteractionService;
         this._overflowWidgetsDomNode = options.overflowWidgetsDomNode;
         delete options.overflowWidgetsDomNode;
         this._id = (++EDITOR_ID);
@@ -188,12 +197,16 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         this._decorationTypeSubtypes = {};
         this._telemetryData = codeEditorWidgetOptions.telemetryData;
         this._configuration = this._register(this._createConfiguration(codeEditorWidgetOptions.isSimpleWidget || false, codeEditorWidgetOptions.contextMenuId ?? (codeEditorWidgetOptions.isSimpleWidget ? MenuId.SimpleEditorContext : MenuId.EditorContext), options, accessibilityService));
+        this._domElement.style?.setProperty('--editor-font-size', this._configuration.options.get(61 /* EditorOption.fontSize */) + 'px');
         this._register(this._configuration.onDidChange((e) => {
             this._onDidChangeConfiguration.fire(e);
             const options = this._configuration.options;
-            if (e.hasChanged(165 /* EditorOption.layoutInfo */)) {
-                const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+            if (e.hasChanged(169 /* EditorOption.layoutInfo */)) {
+                const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
                 this._onDidLayoutChange.fire(layoutInfo);
+            }
+            if (e.hasChanged(61 /* EditorOption.fontSize */)) {
+                this._domElement.style.setProperty('--editor-font-size', options.get(61 /* EditorOption.fontSize */) + 'px');
             }
         }));
         this._contextKeyService = this._register(contextKeyService.createScoped(this._domElement));
@@ -234,7 +247,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
             this._actions.set(internalAction.id, internalAction);
         }
         const isDropIntoEnabled = () => {
-            return !this._configuration.options.get(104 /* EditorOption.readOnly */)
+            return !this._configuration.options.get(106 /* EditorOption.readOnly */)
                 && this._configuration.options.get(43 /* EditorOption.dropIntoEditor */).enabled;
         };
         this._register(new DragAndDropObserver(this._domElement, {
@@ -313,7 +326,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         if (!this._modelData) {
             return null;
         }
-        return WordOperations.getWordAtPosition(this._modelData.model, this._configuration.options.get(148 /* EditorOption.wordSeparators */), this._configuration.options.get(147 /* EditorOption.wordSegmenterLocales */), position);
+        return WordOperations.getWordAtPosition(this._modelData.model, this._configuration.options.get(151 /* EditorOption.wordSeparators */), this._configuration.options.get(150 /* EditorOption.wordSegmenterLocales */), position);
     }
     getValue(options = null) {
         if (!this._modelData) {
@@ -450,8 +463,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         if (!this._modelData) {
             return -1;
         }
-        const maxCol = this._modelData.model.getLineMaxColumn(lineNumber);
-        return CodeEditorWidget_1._getVerticalOffsetAfterPosition(this._modelData, lineNumber, maxCol, includeViewZones);
+        return CodeEditorWidget_1._getVerticalOffsetAfterPosition(this._modelData, lineNumber, Number.MAX_SAFE_INTEGER, includeViewZones);
     }
     getLineHeightForPosition(position) {
         if (!this._modelData) {
@@ -507,6 +519,12 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         const validatedModelRange = this._modelData.model.validateRange(modelRange);
         const viewRange = this._modelData.viewModel.coordinatesConverter.convertModelRangeToViewRange(validatedModelRange);
         this._modelData.viewModel.revealRange('api', revealHorizontal, viewRange, verticalType, scrollType);
+    }
+    revealAllCursors(revealHorizontal, minimalReveal) {
+        if (!this._modelData) {
+            return;
+        }
+        this._modelData.viewModel.revealAllCursors('api', revealHorizontal, minimalReveal);
     }
     revealLine(lineNumber, scrollType = 0 /* editorCommon.ScrollType.Smooth */) {
         this._revealLine(lineNumber, 0 /* VerticalRevealType.Simple */, scrollType);
@@ -789,7 +807,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
                 }
                 case "paste" /* editorCommon.Handler.Paste */: {
                     const args = payload;
-                    this._paste(source, args.text || '', args.pasteOnNewLine || false, args.multicursorText || null, args.mode || null, args.clipboardEvent);
+                    this._paste(source, args.text || '', args.pasteOnNewLine || false, args.multicursorText || null, args.mode || null, args.isBlock || false, args.clipboardEvent);
                     return;
                 }
                 case "cut" /* editorCommon.Handler.Cut */:
@@ -850,13 +868,13 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         }
         this._modelData.viewModel.compositionType(text, replacePrevCharCnt, replaceNextCharCnt, positionDelta, source);
     }
-    _paste(source, text, pasteOnNewLine, multicursorText, mode, clipboardEvent) {
+    _paste(source, text, pasteOnNewLine, multicursorText, mode, isBlock, clipboardEvent) {
         if (!this._modelData) {
             return;
         }
         const viewModel = this._modelData.viewModel;
         const startPosition = viewModel.getSelection().getStartPosition();
-        viewModel.paste(text, pasteOnNewLine, multicursorText, source);
+        viewModel.paste(text, pasteOnNewLine, multicursorText, source, isBlock);
         const endPosition = viewModel.getSelection().getStartPosition();
         if (source === 'keyboard') {
             this._onDidPaste.fire({
@@ -896,7 +914,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         if (!this._modelData) {
             return false;
         }
-        if (this._configuration.options.get(104 /* EditorOption.readOnly */)) {
+        if (this._configuration.options.get(106 /* EditorOption.readOnly */)) {
             // read only editor => sorry!
             return false;
         }
@@ -907,7 +925,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         if (!this._modelData) {
             return false;
         }
-        if (this._configuration.options.get(104 /* EditorOption.readOnly */)) {
+        if (this._configuration.options.get(106 /* EditorOption.readOnly */)) {
             // read only editor => sorry!
             return false;
         }
@@ -921,7 +939,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         if (!this._modelData) {
             return false;
         }
-        if (this._configuration.options.get(104 /* EditorOption.readOnly */)) {
+        if (this._configuration.options.get(106 /* EditorOption.readOnly */)) {
             // read only editor => sorry!
             return false;
         }
@@ -942,7 +960,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
             sourceStr = source.metadata.source;
         }
         else {
-            reason = EditSources.unknown({ name: sourceStr });
+            reason = EditSources.unknown({ name: source });
             sourceStr = source;
         }
         this._onBeforeExecuteEdit.fire({ source: sourceStr ?? undefined });
@@ -1021,12 +1039,16 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
             delete this._decorationTypeKeysToIds[decorationTypeKey];
         }
         if (this._decorationTypeSubtypes.hasOwnProperty(decorationTypeKey)) {
+            const items = this._decorationTypeSubtypes[decorationTypeKey];
+            for (const subType of Object.keys(items)) {
+                this._removeDecorationType(decorationTypeKey + '-' + subType);
+            }
             delete this._decorationTypeSubtypes[decorationTypeKey];
         }
     }
     getLayoutInfo() {
         const options = this._configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         return layoutInfo;
     }
     createOverviewRuler(cssClassName) {
@@ -1197,7 +1219,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         }
         const position = this._modelData.model.validatePosition(rawPosition);
         const options = this._configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         const top = CodeEditorWidget_1._getVerticalOffsetForPosition(this._modelData, position.lineNumber, position.column) - this.getScrollTop();
         const left = this._modelData.view.getOffsetForColumn(position.lineNumber, position.column) + layoutInfo.glyphMarginWidth + layoutInfo.lineNumbersWidth + layoutInfo.decorationsWidth - this.getScrollLeft();
         const height = this.getLineHeightForPosition(position);
@@ -1213,12 +1235,32 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         }
         return this._modelData.view.getOffsetForColumn(lineNumber, column);
     }
+    getWidthOfLine(lineNumber) {
+        if (!this._modelData || !this._modelData.hasRealView) {
+            return -1;
+        }
+        return this._modelData.view.getLineWidth(lineNumber);
+    }
+    resetLineWidthCaches() {
+        if (!this._modelData || !this._modelData.hasRealView) {
+            return;
+        }
+        this._modelData.view.resetLineWidthCaches();
+    }
     render(forceRedraw = false) {
         if (!this._modelData || !this._modelData.hasRealView) {
             return;
         }
         this._modelData.viewModel.batchEvents(() => {
             this._modelData.view.render(true, forceRedraw);
+        });
+    }
+    renderAsync(forceRedraw = false) {
+        if (!this._modelData || !this._modelData.hasRealView) {
+            return;
+        }
+        this._modelData.viewModel.batchEvents(() => {
+            this._modelData.view.render(false, forceRedraw);
         });
     }
     setAriaOptions(options) {
@@ -1288,8 +1330,8 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
                     break;
                 case 7 /* OutgoingViewModelEventKind.CursorStateChanged */: {
                     if (e.reachedMaxCursorCount) {
-                        const multiCursorLimit = this.getOption(89 /* EditorOption.multiCursorLimit */);
-                        const message = localize(83, "The number of cursors has been limited to {0}. Consider using [find and replace](https://code.visualstudio.com/docs/editor/codebasics#_find-and-replace) for larger changes or increase the editor multi cursor limit setting.", multiCursorLimit);
+                        const multiCursorLimit = this.getOption(90 /* EditorOption.multiCursorLimit */);
+                        const message = NotificationText.format(localize(99, "The number of cursors has been limited to {0}. Consider using {1} for larger changes or increase the editor multi cursor limit setting."), String(multiCursorLimit), NotificationText.link(localize(100, "find and replace"), 'https://code.visualstudio.com/docs/editor/codebasics#_find-and-replace'));
                         this._notificationService.prompt(Severity.Warning, message, [
                             {
                                 label: 'Find and Replace',
@@ -1298,7 +1340,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
                                 }
                             },
                             {
-                                label: localize(84, 'Increase Multi Cursor Limit'),
+                                label: localize(101, 'Increase Multi Cursor Limit'),
                                 run: () => {
                                     this._commandService.executeCommand('workbench.action.openSettings2', {
                                         query: 'editor.multiCursorLimit'
@@ -1377,6 +1419,10 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
             }
             view.render(false, true);
             view.domNode.domNode.setAttribute('data-uri', model.uri.toString());
+            // Connect clipboard events from View
+            listenersToRemove.push(view.onWillCopy(e => this._onWillCopy.fire(e)));
+            listenersToRemove.push(view.onWillCut(e => this._onWillCut.fire(e)));
+            listenersToRemove.push(view.onWillPaste(e => this._onWillPaste.fire(e)));
         }
         this._modelData = new ModelData(model, viewModel, view, hasRealView, listenersToRemove, attachedView);
     }
@@ -1384,8 +1430,8 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         let commandDelegate;
         if (this.isSimpleWidget) {
             commandDelegate = {
-                paste: (text, pasteOnNewLine, multicursorText, mode) => {
-                    this._paste('keyboard', text, pasteOnNewLine, multicursorText, mode);
+                paste: (text, pasteOnNewLine, multicursorText, mode, isBlock) => {
+                    this._paste('keyboard', text, pasteOnNewLine, multicursorText, mode, isBlock);
                 },
                 type: (text) => {
                     this._type('keyboard', text);
@@ -1406,8 +1452,8 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         }
         else {
             commandDelegate = {
-                paste: (text, pasteOnNewLine, multicursorText, mode) => {
-                    const payload = { text, pasteOnNewLine, multicursorText, mode };
+                paste: (text, pasteOnNewLine, multicursorText, mode, isBlock) => {
+                    const payload = { text, pasteOnNewLine, multicursorText, mode, isBlock };
                     this._commandService.executeCommand("paste" /* editorCommon.Handler.Paste */, payload);
                 },
                 type: (text) => {
@@ -1449,7 +1495,7 @@ let CodeEditorWidget = class CodeEditorWidget extends Disposable {
         viewUserInputEvents.onMouseDrop = (e) => this._onMouseDrop.fire(e);
         viewUserInputEvents.onMouseDropCanceled = (e) => this._onMouseDropCanceled.fire(e);
         viewUserInputEvents.onMouseWheel = (e) => this._onMouseWheel.fire(e);
-        const view = new View(this._domElement, this.getId(), commandDelegate, this._configuration, this._themeService.getColorTheme(), viewModel, viewUserInputEvents, this._overflowWidgetsDomNode, this._instantiationService);
+        const view = new View(this._domElement, this.getId(), commandDelegate, this._configuration, this._themeService.getColorTheme(), viewModel, viewUserInputEvents, this._overflowWidgetsDomNode, this._instantiationService, this._userInteractionService);
         return [view, true];
     }
     _postDetachModelCleanup(detachedModel) {
@@ -1513,7 +1559,8 @@ CodeEditorWidget = CodeEditorWidget_1 = __decorate([
     __param(8, INotificationService),
     __param(9, IAccessibilityService),
     __param(10, ILanguageConfigurationService),
-    __param(11, ILanguageFeaturesService)
+    __param(11, ILanguageFeaturesService),
+    __param(12, IUserInteractionService)
 ], CodeEditorWidget);
 let EDITOR_ID = 0;
 class ModelData {
@@ -1596,7 +1643,6 @@ class EditorContextKeysManager extends Disposable {
         this._register(this._editor.onDidBlurEditorText(() => this._updateFromFocus()));
         this._register(this._editor.onDidChangeModel(() => this._updateFromModel()));
         this._register(this._editor.onDidChangeConfiguration(() => this._updateFromModel()));
-        this._register(TabFocus.onDidChangeTabFocus((tabFocusMode) => this._tabMovesFocus.set(tabFocusMode)));
         this._updateFromConfig();
         this._updateFromSelection();
         this._updateFromFocus();
@@ -1605,8 +1651,8 @@ class EditorContextKeysManager extends Disposable {
     }
     _updateFromConfig() {
         const options = this._editor.getOptions();
-        this._tabMovesFocus.set(options.get(164 /* EditorOption.tabFocusMode */) || TabFocus.getTabFocusMode());
-        this._editorReadonly.set(options.get(104 /* EditorOption.readOnly */));
+        this._tabMovesFocus.set(options.get(168 /* EditorOption.tabFocusMode */));
+        this._editorReadonly.set(options.get(106 /* EditorOption.readOnly */));
         this._inDiffEditor.set(options.get(70 /* EditorOption.inDiffEditor */));
         this._editorColumnSelection.set(options.get(28 /* EditorOption.columnSelection */));
     }

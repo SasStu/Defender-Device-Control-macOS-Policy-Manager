@@ -7,7 +7,6 @@ import '../../../../../base/common/observableInternal/index.js';
 import { isEqual } from '../../../../../base/common/resources.js';
 import { isUndefined } from '../../../../../base/common/types.js';
 import { localize } from '../../../../../nls.js';
-import { IAccessibilityService } from '../../../../../platform/accessibility/common/accessibility.js';
 import { IAccessibilitySignalService, AccessibilitySignal } from '../../../../../platform/accessibilitySignal/browser/accessibilitySignalService.js';
 import { ICommandService } from '../../../../../platform/commands/common/commands.js';
 import { IConfigurationService } from '../../../../../platform/configuration/common/configuration.js';
@@ -23,20 +22,22 @@ import { Position } from '../../../../common/core/position.js';
 import { ILanguageFeatureDebounceService } from '../../../../common/services/languageFeatureDebounce.js';
 import { ILanguageFeaturesService } from '../../../../common/services/languageFeatures.js';
 import { FIND_IDS } from '../../../find/browser/findModel.js';
+import { NextMarkerAction, PrevMarkerAction, NextMarkerInFilesAction, PrevMarkerInFilesAction } from '../../../gotoError/browser/gotoError.js';
 import { InsertLineAfterAction, InsertLineBeforeAction } from '../../../linesOperations/browser/linesOperations.js';
 import { InlineSuggestionHintsContentWidget } from '../hintsWidget/inlineCompletionsHintsWidget.js';
 import { TextModelChangeRecorder } from '../model/changeRecorder.js';
 import { InlineCompletionsModel } from '../model/inlineCompletionsModel.js';
 import { ObservableSuggestWidgetAdapter } from '../model/suggestWidgetAdapter.js';
 import { ObservableContextKeyService } from '../utils.js';
-import { InlineCompletionsView } from '../view/inlineCompletionsView.js';
-import { inlineSuggestCommitId } from './commandIds.js';
+import { InlineSuggestionsView } from '../view/inlineSuggestionsView.js';
+import { inlineSuggestCommitId, jumpToNextInlineEditId } from './commandIds.js';
+import { setInlineCompletionsControllerGetter } from './common.js';
 import { InlineCompletionContextKeys } from './inlineCompletionContextKeys.js';
 import { runOnChange, runOnChangeWithStore } from '../../../../../base/common/observableInternal/utils/runOnChange.js';
-import { derived, derivedDisposable } from '../../../../../base/common/observableInternal/observables/derived.js';
-import { observableFromEvent } from '../../../../../base/common/observableInternal/observables/observableFromEvent.js';
 import { observableValue } from '../../../../../base/common/observableInternal/observables/observableValue.js';
+import { derived, derivedDisposable } from '../../../../../base/common/observableInternal/observables/derived.js';
 import { observableSignal } from '../../../../../base/common/observableInternal/observables/observableSignal.js';
+import { observableFromEvent } from '../../../../../base/common/observableInternal/observables/observableFromEvent.js';
 import { autorun } from '../../../../../base/common/observableInternal/reactions/autorun.js';
 import { transaction } from '../../../../../base/common/observableInternal/transaction.js';
 import { derivedObservableWithCache } from '../../../../../base/common/observableInternal/utils/utils.js';
@@ -56,6 +57,7 @@ var __param = (undefined && undefined.__param) || function (paramIndex, decorato
     return function (target, key) { decorator(target, key, paramIndex); }
 };
 var InlineCompletionsController_1;
+setInlineCompletionsControllerGetter((editor) => InlineCompletionsController.get(editor));
 let InlineCompletionsController = class InlineCompletionsController extends Disposable {
     static { InlineCompletionsController_1 = this; }
     static { this._instances = new Set(); }
@@ -74,7 +76,7 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
     static get(editor) {
         return hotClassGetOriginalInstance(editor.getContribution(InlineCompletionsController_1.ID));
     }
-    constructor(editor, _instantiationService, _contextKeyService, _configurationService, _commandService, _debounceService, _languageFeaturesService, _accessibilitySignalService, _keybindingService, _accessibilityService) {
+    constructor(editor, _instantiationService, _contextKeyService, _configurationService, _commandService, _debounceService, _languageFeaturesService, _accessibilitySignalService, _keybindingService) {
         super();
         this.editor = editor;
         this._instantiationService = _instantiationService;
@@ -85,15 +87,6 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
         this._languageFeaturesService = _languageFeaturesService;
         this._accessibilitySignalService = _accessibilitySignalService;
         this._keybindingService = _keybindingService;
-        this._accessibilityService = _accessibilityService;
-        this._editorObs = observableCodeEditor(this.editor);
-        this._positions = derived(this, reader => this._editorObs.selections.read(reader)?.map(s => s.getEndPosition()) ?? [new Position(1, 1)]);
-        this._suggestWidgetAdapter = this._register(new ObservableSuggestWidgetAdapter(this._editorObs, item => this.model.get()?.handleSuggestAccepted(item), () => this.model.get()?.selectedInlineCompletion.get()?.getSingleTextEdit()));
-        this._enabledInConfig = observableFromEvent(this, this.editor.onDidChangeConfiguration, () => this.editor.getOption(71 /* EditorOption.inlineSuggest */).enabled);
-        this._isScreenReaderEnabled = observableFromEvent(this, this._accessibilityService.onDidChangeScreenReaderOptimized, () => this._accessibilityService.isScreenReaderOptimized());
-        this._editorDictationInProgress = observableFromEvent(this, this._contextKeyService.onDidChangeContext, () => this._contextKeyService.getContext(this.editor.getDomNode()).getValue('editorDictation.inProgress') === true);
-        this._enabled = derived(this, reader => this._enabledInConfig.read(reader) && (!this._isScreenReaderEnabled.read(reader) || !this._editorDictationInProgress.read(reader)));
-        this._debounceValue = this._debounceService.for(this._languageFeaturesService.inlineCompletionsProvider, 'InlineCompletionsDebounce', { min: 50, max: 50 });
         this._focusIsInMenu = observableValue(this, false);
         this._focusIsInEditorOrMenu = derived(this, reader => {
             const editorHasFocus = this._editorObs.isFocused.read(reader);
@@ -121,12 +114,24 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
             if (!textModel) {
                 return undefined;
             }
-            const model = this._instantiationService.createInstance(InlineCompletionsModel, textModel, this._suggestWidgetAdapter.selectedItem, this._editorObs.versionId, this._positions, this._debounceValue, this._enabled, this.editor);
+            const model = this._instantiationService.createInstance(InlineCompletionsModel, textModel, this._suggestWidgetAdapter.selectedItem, this._editorObs.versionId, this._positions, this._debounceValue, this._enabledInConfig, () => this._isEditorDictationInProgress(), this.editor);
             return model;
-        }).recomputeInitiallyAndOnChange(this._store);
+        });
         this._playAccessibilitySignal = observableSignal(this);
+        this._view = derived(reader => reader.store.add(this._instantiationService.createInstance(InlineSuggestionsView.hot.read(reader), this.editor, this.model, this._focusIsInMenu)));
+        this._editorObs = observableCodeEditor(this.editor);
+        this._positions = derived(this, reader => this._editorObs.selections.read(reader)?.map(s => s.getEndPosition()) ?? [new Position(1, 1)]);
+        this._suggestWidgetAdapter = this._register(new ObservableSuggestWidgetAdapter(this._editorObs, item => this.model.get()?.handleSuggestAccepted(item), () => this.model.get()?.selectedInlineCompletion.get()?.getSingleTextEdit()));
+        this._enabledInConfig = observableFromEvent(this, this.editor.onDidChangeConfiguration, () => this.editor.getOption(71 /* EditorOption.inlineSuggest */).enabled);
+        this._register(this._contextKeyService.onDidChangeContext(e => {
+            if (e.affectsSome(new Set(['editorDictation.inProgress'])) && this._isEditorDictationInProgress()) {
+                this.model.get()?.stop();
+            }
+        }));
+        this._debounceValue = this._debounceService.for(this._languageFeaturesService.inlineCompletionsProvider, 'InlineCompletionsDebounce', { min: 50, max: 50 });
+        this.model.recomputeInitiallyAndOnChange(this._store);
         this._hideInlineEditOnSelectionChange = this._editorObs.getOption(71 /* EditorOption.inlineSuggest */).map(val => true);
-        this._view = this._register(this._instantiationService.createInstance(InlineCompletionsView, this.editor, this.model, this._focusIsInMenu));
+        this._view.recomputeInitiallyAndOnChange(this._store);
         InlineCompletionsController_1._instances.add(this);
         this._register(toDisposable(() => InlineCompletionsController_1._instances.delete(this)));
         this._register(autorun(reader => {
@@ -182,12 +187,12 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
             }));
         }));
         this._register(runOnChange(this._editorObs.onDidType, (_value, _changes) => {
-            if (this._enabled.get()) {
+            if (this._enabledInConfig.get() && !this._isEditorDictationInProgress()) {
                 this.model.get()?.trigger();
             }
         }));
         this._register(runOnChange(this._editorObs.onDidPaste, (_value, _changes) => {
-            if (this._enabled.get()) {
+            if (this._enabledInConfig.get() && !this._isEditorDictationInProgress()) {
                 this.model.get()?.trigger();
             }
         }));
@@ -201,10 +206,14 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
             InsertLineAfterAction.ID,
             InsertLineBeforeAction.ID,
             FIND_IDS.NextMatchFindAction,
+            NextMarkerAction.ID,
+            PrevMarkerAction.ID,
+            NextMarkerInFilesAction.ID,
+            PrevMarkerInFilesAction.ID,
             ...TriggerInlineEditCommandsRegistry.getRegisteredCommands(),
         ]);
         this._register(this._commandService.onDidExecuteCommand((e) => {
-            if (triggerCommands.has(e.commandId) && editor.hasTextFocus() && this._enabled.get()) {
+            if (triggerCommands.has(e.commandId) && editor.hasTextFocus() && this._enabledInConfig.get() && !this._isEditorDictationInProgress()) {
                 let noDelay = false;
                 if (e.commandId === inlineSuggestCommitId) {
                     noDelay = true;
@@ -257,7 +266,7 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
             if (!model) {
                 return;
             }
-            if (model.state.read(undefined)?.inlineCompletion?.isFromExplicitRequest && model.inlineEditAvailable.read(undefined)) {
+            if (model.state.read(undefined)?.inlineSuggestion?.isFromExplicitRequest && model.inlineEditAvailable.read(undefined)) {
                 // dont hide inline edits on blur when requested explicitly
                 return;
             }
@@ -287,7 +296,7 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
             if (this._suggestWidgetAdapter.selectedItem.get()) {
                 return last;
             }
-            return state?.inlineCompletion?.semanticId;
+            return state?.inlineSuggestion?.semanticId;
         });
         this._register(runOnChangeWithStore(derived(reader => {
             this._playAccessibilitySignal.read(reader);
@@ -314,7 +323,26 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
                     this._provideScreenReaderUpdate(state.primaryGhostText.renderForScreenReader(lineText));
                 }
                 else {
-                    this._provideScreenReaderUpdate(''); // Only announce Alt+F2
+                    const lineNumber = state.inlineSuggestion.targetRange.startLineNumber;
+                    const tabShouldAccept = model.tabShouldAcceptInlineEdit.get();
+                    const tabShouldJump = model.tabShouldJumpToInlineEdit.get();
+                    let content;
+                    if (tabShouldAccept) {
+                        const kb = this._keybindingService.lookupKeybinding(inlineSuggestCommitId)?.getAriaLabel();
+                        content = kb
+                            ? localize(1271, "Next edit suggestion available on line {0}, press {1} to accept", lineNumber, kb)
+                            : localize(1272, "Next edit suggestion available on line {0}, accept it to apply", lineNumber);
+                    }
+                    else if (tabShouldJump) {
+                        const kb = this._keybindingService.lookupKeybinding(jumpToNextInlineEditId)?.getAriaLabel();
+                        content = kb
+                            ? localize(1273, "Next edit suggestion available on line {0}, press {1} to jump", lineNumber, kb)
+                            : localize(1274, "Next edit suggestion available on line {0}", lineNumber);
+                    }
+                    else {
+                        content = localize(1275, "Next edit suggestion available on line {0}", lineNumber);
+                    }
+                    this._provideScreenReaderUpdate(content);
                 }
             }
         }));
@@ -337,12 +365,18 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
         this._register(contextKeySvcObs.bind(InlineCompletionContextKeys.suppressSuggestions, reader => {
             const model = this.model.read(reader);
             const state = model?.inlineCompletionState.read(reader);
-            return state?.primaryGhostText && state?.inlineCompletion ? state.inlineCompletion.source.inlineSuggestions.suppressSuggestions : undefined;
+            return state?.primaryGhostText && state?.inlineSuggestion ? state.inlineSuggestion.source.inlineSuggestions.suppressSuggestions : undefined;
+        }));
+        this._register(contextKeySvcObs.bind(InlineCompletionContextKeys.inlineSuggestionAlternativeActionVisible, reader => {
+            const model = this.model.read(reader);
+            const state = model?.inlineEditState.read(reader);
+            const action = state?.inlineSuggestion.action;
+            return action && action.kind === 'edit' && action.alternativeAction !== undefined;
         }));
         this._register(contextKeySvcObs.bind(InlineCompletionContextKeys.inlineSuggestionVisible, reader => {
             const model = this.model.read(reader);
             const state = model?.inlineCompletionState.read(reader);
-            return !!state?.inlineCompletion && state?.primaryGhostText !== undefined && !state?.primaryGhostText.isEmpty();
+            return !!state?.inlineSuggestion && state?.primaryGhostText !== undefined && !state?.primaryGhostText.isEmpty();
         }));
         const firstGhostTextPos = derived(this, reader => {
             const model = this.model.read(reader);
@@ -367,6 +401,9 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
         }));
         this._register(this._instantiationService.createInstance(TextModelChangeRecorder, this.editor));
     }
+    _isEditorDictationInProgress() {
+        return this._contextKeyService.getContext(this.editor.getDomNode())?.getValue('editorDictation.inProgress') === true;
+    }
     playAccessibilitySignal(tx) {
         this._playAccessibilitySignal.trigger(tx);
     }
@@ -374,8 +411,8 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
         const accessibleViewShowing = this._contextKeyService.getContextKeyValue('accessibleViewIsShown');
         const accessibleViewKeybinding = this._keybindingService.lookupKeybinding('editor.action.accessibleView');
         let hint;
-        if (!accessibleViewShowing && accessibleViewKeybinding && this.editor.getOption(169 /* EditorOption.inlineCompletionsAccessibilityVerbose */)) {
-            hint = localize(1204, "Inspect this in the accessible view ({0})", accessibleViewKeybinding.getAriaLabel());
+        if (!accessibleViewShowing && accessibleViewKeybinding && this.editor.getOption(173 /* EditorOption.inlineCompletionsAccessibilityVerbose */)) {
+            hint = localize(1276, "Inspect this in the accessible view ({0})", accessibleViewKeybinding.getAriaLabel());
         }
         alert(hint ? content + ', ' + hint : content);
     }
@@ -387,7 +424,7 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
         return ghostText.parts.some(p => range.containsPosition(new Position(ghostText.lineNumber, p.column)));
     }
     shouldShowHoverAtViewZone(viewZoneId) {
-        return this._view.shouldShowHoverAtViewZone(viewZoneId);
+        return this._view.get().shouldShowHoverAtViewZone(viewZoneId);
     }
     reject() {
         transaction(tx => {
@@ -397,7 +434,7 @@ let InlineCompletionsController = class InlineCompletionsController extends Disp
                 // Only if this controller is in focus can we cancel others.
                 if (this._focusIsInEditorOrMenu.get()) {
                     for (const ctrl of InlineCompletionsController_1._instances) {
-                        if (ctrl !== this) {
+                        if (ctrl !== this && !ctrl._focusIsInEditorOrMenu.get()) {
                             ctrl.model.get()?.stop('automatic', tx);
                         }
                     }
@@ -420,8 +457,7 @@ InlineCompletionsController = InlineCompletionsController_1 = __decorate([
     __param(5, ILanguageFeatureDebounceService),
     __param(6, ILanguageFeaturesService),
     __param(7, IAccessibilitySignalService),
-    __param(8, IKeybindingService),
-    __param(9, IAccessibilityService)
+    __param(8, IKeybindingService)
 ], InlineCompletionsController);
 
 export { InlineCompletionsController };

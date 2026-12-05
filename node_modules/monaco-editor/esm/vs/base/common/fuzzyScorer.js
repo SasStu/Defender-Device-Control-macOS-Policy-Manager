@@ -1,4 +1,5 @@
 import { fuzzyScore, createMatches } from './filters.js';
+import { ConstantStringHash } from './hash.js';
 import { sep } from './path.js';
 import { isWindows } from './platform.js';
 
@@ -30,12 +31,18 @@ function doScoreFuzzy2Multiple(target, query, patternStart, wordStart) {
     return [totalScore, normalizeMatches(totalMatches)];
 }
 function doScoreFuzzy2Single(target, query, patternStart, wordStart) {
-    const score = fuzzyScore(query.original, query.originalLowercase, patternStart, target, target.toLowerCase(), wordStart, { firstMatchCanBeWeak: true, boostFullMatch: true });
+    const score = fuzzyScore(query.normalized, query.normalizedLowercase, patternStart, target, target.toLowerCase(), wordStart, { firstMatchCanBeWeak: true, boostFullMatch: true });
     if (!score) {
         return NO_SCORE2;
     }
     return [score[0], createMatches(score)];
 }
+new ConstantStringHash('allowNonContiguousMatches');
+new ConstantStringHash('description');
+new ConstantStringHash('label');
+new ConstantStringHash('values');
+new ConstantStringHash('expectContiguousMatch');
+new ConstantStringHash('value');
 function normalizeMatches(matches) {
     // sort matches by start to be able to normalize
     const sortedMatches = matches.sort((matchA, matchB) => {
@@ -125,7 +132,8 @@ function normalizeQuery(original) {
     // - wildcards: are used for fuzzy matching
     // - whitespace: are used to separate queries
     // - ellipsis: sometimes used to indicate any path segments
-    const normalized = pathNormalized.replace(/[\*\u2026\s"]/g, '');
+    // - trailing hash: used by some language servers (e.g. rust-analyzer) as query modifiers
+    const normalized = pathNormalized.replace(/[\*\u2026\s"]/g, '').replace(/(?<=.)#$/, '');
     return {
         pathNormalized,
         normalized,

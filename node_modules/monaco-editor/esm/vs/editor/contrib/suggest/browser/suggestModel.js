@@ -1,25 +1,28 @@
-import { TimeoutTimer } from '../../../../base/common/async.js';
+import { TimeoutTimer, disposableTimeout } from '../../../../base/common/async.js';
 import { CancellationTokenSource } from '../../../../base/common/cancellation.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
 import { Emitter } from '../../../../base/common/event.js';
+import { FuzzyScoreOptions } from '../../../../base/common/filters.js';
 import { DisposableStore, dispose } from '../../../../base/common/lifecycle.js';
+import '../../../../base/common/observableInternal/index.js';
 import { getLeadingWhitespace, isLowSurrogate, isHighSurrogate } from '../../../../base/common/strings.js';
-import { Selection } from '../../../common/core/selection.js';
-import { IEditorWorkerService } from '../../../common/services/editorWorker.js';
-import { WordDistance } from './wordDistance.js';
+import { assertType } from '../../../../base/common/types.js';
 import { IClipboardService } from '../../../../platform/clipboard/common/clipboardService.js';
 import { IConfigurationService } from '../../../../platform/configuration/common/configuration.js';
 import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
+import { IEnvironmentService } from '../../../../platform/environment/common/environment.js';
 import { ILogService } from '../../../../platform/log/common/log.js';
 import { ITelemetryService } from '../../../../platform/telemetry/common/telemetry.js';
-import { CompletionModel } from './completionModel.js';
-import { QuickSuggestionsOptions, CompletionOptions, provideSuggestionItems } from './suggest.js';
+import { Selection } from '../../../common/core/selection.js';
+import { IEditorWorkerService } from '../../../common/services/editorWorker.js';
 import { ILanguageFeaturesService } from '../../../common/services/languageFeatures.js';
-import { FuzzyScoreOptions } from '../../../../base/common/filters.js';
-import { assertType } from '../../../../base/common/types.js';
+import { getInlineCompletionsController } from '../../inlineCompletions/browser/controller/common.js';
 import { InlineCompletionContextKeys } from '../../inlineCompletions/browser/controller/inlineCompletionContextKeys.js';
 import { SnippetController2 } from '../../snippet/browser/snippetController2.js';
-import { IEnvironmentService } from '../../../../platform/environment/common/environment.js';
+import { CompletionModel } from './completionModel.js';
+import { QuickSuggestionsOptions, CompletionOptions, provideSuggestionItems } from './suggest.js';
+import { WordDistance } from './wordDistance.js';
+import { registerAutorunSelfDisposable } from '../../../../base/common/observableInternal/reactions/autorun.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -152,15 +155,16 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
     dispose() {
         dispose(this._triggerCharacterListener);
         dispose([this._onDidCancel, this._onDidSuggest, this._onDidTrigger, this._triggerQuickSuggest]);
+        this._waitForInlineCompletions?.dispose();
         this._toDispose.dispose();
         this._completionDisposables.dispose();
         this.cancel();
     }
     _updateTriggerCharacters() {
         this._triggerCharacterListener.clear();
-        if (this._editor.getOption(104 /* EditorOption.readOnly */)
+        if (this._editor.getOption(106 /* EditorOption.readOnly */)
             || !this._editor.hasModel()
-            || !this._editor.getOption(137 /* EditorOption.suggestOnTriggerCharacters */)) {
+            || !this._editor.getOption(140 /* EditorOption.suggestOnTriggerCharacters */)) {
             return;
         }
         const supportsByTriggerCharacter = new Map();
@@ -235,8 +239,10 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
         }
     }
     cancel(retrigger = false) {
+        this._triggerQuickSuggest.cancel();
+        this._waitForInlineCompletions?.dispose();
+        this._waitForInlineCompletions = undefined;
         if (this._triggerState !== undefined) {
-            this._triggerQuickSuggest.cancel();
             this._requestToken?.cancel();
             this._requestToken = undefined;
             this._triggerState = undefined;
@@ -294,15 +300,18 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
         }
     }
     _doTriggerQuickSuggest() {
-        if (QuickSuggestionsOptions.isAllOff(this._editor.getOption(102 /* EditorOption.quickSuggestions */))) {
+        if (QuickSuggestionsOptions.isAllOff(this._editor.getOption(104 /* EditorOption.quickSuggestions */))) {
             // not enabled
             return;
         }
-        if (this._editor.getOption(134 /* EditorOption.suggest */).snippetsPreventQuickSuggestions && SnippetController2.get(this._editor)?.isInSnippet()) {
+        if (this._editor.getOption(137 /* EditorOption.suggest */).snippetsPreventQuickSuggestions && SnippetController2.get(this._editor)?.isInSnippet()) {
             // no quick suggestion when in snippet mode
             return;
         }
         this.cancel();
+        // Cancel any in-flight wait for inline completions from a previous cycle
+        this._waitForInlineCompletions?.dispose();
+        this._waitForInlineCompletions = undefined;
         this._triggerQuickSuggest.cancelAndSet(() => {
             if (this._triggerState !== undefined) {
                 return;
@@ -316,17 +325,23 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
             const model = this._editor.getModel();
             const pos = this._editor.getPosition();
             // validate enabled now
-            const config = this._editor.getOption(102 /* EditorOption.quickSuggestions */);
+            const config = this._editor.getOption(104 /* EditorOption.quickSuggestions */);
             if (QuickSuggestionsOptions.isAllOff(config)) {
                 return;
             }
+            let waitForInlineCompletions = false;
             if (!QuickSuggestionsOptions.isAllOn(config)) {
                 // Check the type of the token that triggered this
                 model.tokenization.tokenizeIfCheap(pos.lineNumber);
                 const lineTokens = model.tokenization.getLineTokens(pos.lineNumber);
                 const tokenType = lineTokens.getStandardTokenType(lineTokens.findTokenIndexAtOffset(Math.max(pos.column - 1 - 1, 0)));
-                if (QuickSuggestionsOptions.valueFor(config, tokenType) !== 'on') {
+                const value = QuickSuggestionsOptions.valueFor(config, tokenType);
+                if (value === 'off' || value === 'inline') {
                     return;
+                }
+                if (value === 'offWhenInlineCompletions') {
+                    waitForInlineCompletions = this._languageFeaturesService.inlineCompletionsProvider.has(model)
+                        && this._editor.getOption(71 /* EditorOption.inlineSuggest */).enabled;
                 }
             }
             if (!canShowQuickSuggest(this._editor, this._contextKeyService, this._configurationService)) {
@@ -336,9 +351,74 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
             if (!this._languageFeaturesService.completionProvider.has(model)) {
                 return;
             }
-            // we made it till here -> trigger now
+            if (waitForInlineCompletions) {
+                // Wait for inline completions to resolve before deciding
+                this._waitForInlineCompletionsAndTrigger(model, pos);
+            }
+            else {
+                this.trigger({ auto: true });
+            }
+        }, this._editor.getOption(105 /* EditorOption.quickSuggestionsDelay */));
+    }
+    _waitForInlineCompletionsAndTrigger(initialModel, initialPosition) {
+        const initialModelVersion = initialModel.getVersionId();
+        const inlineController = getInlineCompletionsController(this._editor);
+        const inlineModel = inlineController?.model.get();
+        if (!inlineController || !inlineModel) {
             this.trigger({ auto: true });
-        }, this._editor.getOption(103 /* EditorOption.quickSuggestionsDelay */));
+            return;
+        }
+        const state = inlineModel.state.get();
+        if (state?.inlineSuggestion) {
+            // Inline completions are already showing - suppress
+            return;
+        }
+        const store = new DisposableStore();
+        this._waitForInlineCompletions = store;
+        const triggerAndCleanUp = (doTrigger) => {
+            store.dispose();
+            if (this._waitForInlineCompletions === store) {
+                this._waitForInlineCompletions = undefined;
+            }
+            if (this._triggerState !== undefined) {
+                return;
+            }
+            if (!doTrigger) {
+                return;
+            }
+            const currentModel = this._editor.getModel();
+            const currentPosition = this._editor.getPosition();
+            if (currentModel === initialModel
+                && currentModel.getVersionId() === initialModelVersion
+                && currentPosition?.equals(initialPosition)
+                && this._editor.hasWidgetFocus()) {
+                this.trigger({ auto: true });
+            }
+        };
+        // Reading `inlineController.model` first in a single autorun binds the
+        // wait to the model's lifetime: nested autoruns would have no defined
+        // run order, so an inner state-watcher could fire on a disposed model
+        // before the outer model-watcher cleaned it up.
+        disposableTimeout(() => {
+            triggerAndCleanUp(true);
+            inlineModel.stop('automatic');
+        }, 750, store);
+        registerAutorunSelfDisposable(store, reader => {
+            const currentInlineModel = inlineController.model.read(reader);
+            if (currentInlineModel !== inlineModel) {
+                reader.dispose();
+                triggerAndCleanUp(false);
+                return;
+            }
+            const status = inlineModel.status.read(reader);
+            const currentState = inlineModel.state.read(reader);
+            if (!currentState && status === 'loading') {
+                // Still loading
+                return;
+            }
+            reader.dispose();
+            triggerAndCleanUp(!currentState);
+        });
     }
     _refilterCompletionItems() {
         assertType(this._editor.hasModel());
@@ -370,7 +450,7 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
         }
         this._requestToken = new CancellationTokenSource();
         // kind filter and snippet sort rules
-        const snippetSuggestions = this._editor.getOption(128 /* EditorOption.snippetSuggestions */);
+        const snippetSuggestions = this._editor.getOption(131 /* EditorOption.snippetSuggestions */);
         let snippetSortOrder = 1 /* SnippetSortOrder.Inline */;
         switch (snippetSuggestions) {
             case 'top':
@@ -411,12 +491,12 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
             const ctx = new LineContext(model, this._editor.getPosition(), options);
             const fuzzySearchOptions = {
                 ...FuzzyScoreOptions.default,
-                firstMatchCanBeWeak: !this._editor.getOption(134 /* EditorOption.suggest */).matchOnWordStartOnly
+                firstMatchCanBeWeak: !this._editor.getOption(137 /* EditorOption.suggest */).matchOnWordStartOnly
             };
             this._completionModel = new CompletionModel(completions.items, this._context.column, {
                 leadingLineContent: ctx.leadingLineContent,
                 characterCountDelta: ctx.column - this._context.column
-            }, wordDistance, this._editor.getOption(134 /* EditorOption.suggest */), this._editor.getOption(128 /* EditorOption.snippetSuggestions */), fuzzySearchOptions, clipboardText);
+            }, wordDistance, this._editor.getOption(137 /* EditorOption.suggest */), this._editor.getOption(131 /* EditorOption.snippetSuggestions */), fuzzySearchOptions, clipboardText);
             // store containers so that they can be disposed later
             this._completionDisposables.add(completions.disposable);
             this._onNewContext(ctx);
@@ -449,12 +529,12 @@ let SuggestModel = SuggestModel_1 = class SuggestModel {
         // kind filter and snippet sort rules
         const result = new Set();
         // snippet setting
-        const snippetSuggestions = editor.getOption(128 /* EditorOption.snippetSuggestions */);
+        const snippetSuggestions = editor.getOption(131 /* EditorOption.snippetSuggestions */);
         if (snippetSuggestions === 'none') {
             result.add(28 /* CompletionItemKind.Snippet */);
         }
         // type setting
-        const suggestOptions = editor.getOption(134 /* EditorOption.suggest */);
+        const suggestOptions = editor.getOption(137 /* EditorOption.suggest */);
         if (!suggestOptions.showMethods) {
             result.add(0 /* CompletionItemKind.Method */);
         }

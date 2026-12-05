@@ -1,33 +1,35 @@
 import { asCSSUrl } from '../../../base/browser/cssValue.js';
-import { append, $ as $$1, addStandardDisposableListener, EventType, prepend, addDisposableListener, isHTMLAnchorElement, isAncestor } from '../../../base/browser/dom.js';
+import { append, $ as $$1, addStandardDisposableListener, EventType, prepend, isAncestorOfActiveElement, addDisposableListener, isHTMLAnchorElement, isAncestor, getActiveElement, isHTMLElement } from '../../../base/browser/dom.js';
 import { StandardKeyboardEvent } from '../../../base/browser/keyboardEvent.js';
-import { ActionBar } from '../../../base/browser/ui/actionbar/actionbar.js';
+import { ToolBar } from '../../../base/browser/ui/toolbar/toolbar.js';
 import { IconLabel } from '../../../base/browser/ui/iconLabel/iconLabel.js';
 import { KeybindingLabel } from '../../../base/browser/ui/keybindingLabel/keybindingLabel.js';
-import { Checkbox } from '../../../base/browser/ui/toggle/toggle.js';
+import { Checkbox, createToggleActionViewItemProvider } from '../../../base/browser/ui/toggle/toggle.js';
 import { RenderIndentGuides } from '../../../base/browser/ui/tree/abstractTree.js';
 import { equals } from '../../../base/common/arrays.js';
-import { ThrottledDelayer } from '../../../base/common/async.js';
+import { ThrottledDelayer, disposableTimeout } from '../../../base/common/async.js';
 import { compareAnything } from '../../../base/common/comparers.js';
 import { memoize } from '../../../base/common/decorators.js';
 import { isCancellationError } from '../../../base/common/errors.js';
 import { Emitter, Event, EventBufferer } from '../../../base/common/event.js';
 import { matchesFuzzyIconAware, parseLabelWithIcons, getCodiconAriaLabel } from '../../../base/common/iconLabels.js';
 import { Lazy } from '../../../base/common/lazy.js';
-import { DisposableStore, MutableDisposable, Disposable } from '../../../base/common/lifecycle.js';
+import { Disposable, DisposableStore, MutableDisposable } from '../../../base/common/lifecycle.js';
 import '../../../base/common/observableInternal/index.js';
 import { OS } from '../../../base/common/platform.js';
 import { escape, ltrim } from '../../../base/common/strings.js';
 import { URI } from '../../../base/common/uri.js';
 import { localize } from '../../../nls.js';
 import { IAccessibilityService } from '../../accessibility/common/accessibility.js';
+import { IContextMenuService } from '../../contextview/browser/contextView.js';
 import { IInstantiationService } from '../../instantiation/common/instantiation.js';
 import { WorkbenchObjectTree } from '../../list/browser/listService.js';
 import { defaultCheckboxStyles } from '../../theme/browser/defaultStyles.js';
 import { isDark } from '../../theme/common/theme.js';
 import { IThemeService } from '../../theme/common/themeService.js';
+import { asCssVariable } from '../../theme/common/colorUtils.js';
 import { QuickPickFocus } from '../common/quickInput.js';
-import { quickInputButtonToAction } from './quickInputUtils.js';
+import { quickInputButtonsToActionArrays } from './quickInputUtils.js';
 import { observableValue } from '../../../base/common/observableInternal/observables/observableValue.js';
 import { observableValueOpts } from '../../../base/common/observableInternal/observables/observableValueOpts.js';
 import { transaction } from '../../../base/common/observableInternal/transaction.js';
@@ -45,7 +47,7 @@ var __decorate = (undefined && undefined.__decorate) || function (decorators, ta
 var __param = (undefined && undefined.__param) || function (paramIndex, decorator) {
     return function (target, key) { decorator(target, key, paramIndex); }
 };
-var QuickPickItemElementRenderer_1;
+var QuickPickItemElementRenderer_1, QuickPickSeparatorElementRenderer_1;
 const $ = $$1;
 class BaseQuickPickItemElement {
     constructor(index, hasCheckbox, mainItem) {
@@ -210,7 +212,7 @@ class QuickInputItemDelegate {
 }
 class QuickInputAccessibilityProvider {
     getWidgetAriaLabel() {
-        return localize(1770, "Quick Input");
+        return localize(1878, "Quick Input");
     }
     getAriaLabel(element) {
         return element.separator?.label
@@ -233,9 +235,20 @@ class QuickInputAccessibilityProvider {
         };
     }
 }
-class BaseQuickInputListRenderer {
-    constructor(hoverDelegate) {
+class BaseQuickInputListRenderer extends Disposable {
+    constructor(hoverDelegate, toggleStyles, contextMenuService) {
+        super();
         this.hoverDelegate = hoverDelegate;
+        this.toggleStyles = toggleStyles;
+        this.contextMenuService = contextMenuService;
+        this._onDidDisposeFocusedElement = this._register(new Emitter());
+        /**
+         * This event is emitted when the renderer disposes an element that has focus.
+         * This allows the list to re-focus itself and prevent focus from being lost
+         * (potentially causing quickinput to dismiss itself) when an element is
+         * removed while focused.
+         */
+        this.onDidDisposeFocusedElement = this._onDidDisposeFocusedElement.event;
     }
     // TODO: only do the common stuff here and have a subclass handle their specific stuff
     renderTemplate(container) {
@@ -274,9 +287,15 @@ class BaseQuickInputListRenderer {
         // Separator
         data.separator = append(data.entry, $('.quick-input-list-separator'));
         // Actions
-        data.actionBar = new ActionBar(data.entry, this.hoverDelegate ? { hoverDelegate: this.hoverDelegate } : undefined);
-        data.actionBar.domNode.classList.add('quick-input-list-entry-action-bar');
-        data.toDisposeTemplate.add(data.actionBar);
+        data.toolBar = new ToolBar(data.entry, this.contextMenuService, {
+            ...(this.hoverDelegate ? { hoverDelegate: this.hoverDelegate } : undefined),
+            actionViewItemProvider: createToggleActionViewItemProvider(this.toggleStyles),
+            icon: true,
+            label: false,
+            renderDropdownAsPopover: true
+        });
+        data.toolBar.getElement().classList.add('quick-input-list-entry-action-bar');
+        data.toDisposeTemplate.add(data.toolBar);
         return data;
     }
     disposeTemplate(data) {
@@ -284,15 +303,18 @@ class BaseQuickInputListRenderer {
         data.toDisposeTemplate.dispose();
     }
     disposeElement(_element, _index, data) {
+        if (isAncestorOfActiveElement(data.entry)) {
+            this._onDidDisposeFocusedElement.fire();
+        }
         data.toDisposeElement.clear();
-        data.actionBar.clear();
+        data.toolBar.setActions([]);
     }
 }
 let QuickPickItemElementRenderer = class QuickPickItemElementRenderer extends BaseQuickInputListRenderer {
     static { QuickPickItemElementRenderer_1 = this; }
     static { this.ID = 'quickpickitem'; }
-    constructor(hoverDelegate, themeService) {
-        super(hoverDelegate);
+    constructor(hoverDelegate, toggleStyles, contextMenuService, themeService) {
+        super(hoverDelegate, toggleStyles, contextMenuService);
         this.themeService = themeService;
         // Follow what we do in the separator renderer
         this._itemsWithSeparatorsFrequency = new Map();
@@ -311,6 +333,9 @@ let QuickPickItemElementRenderer = class QuickPickItemElementRenderer extends Ba
             checkbox = new Checkbox(element.saneLabel, element.checked, { ...defaultCheckboxStyles, size: 15 });
             data.checkbox.value = checkbox;
             data.outerLabel.prepend(checkbox.domNode);
+            // Remove checkbox from tab order since tree items are navigable with arrow keys
+            // This prevents the issue where pressing Space toggles both the tabbed checkbox and the focused item
+            checkbox.domNode.tabIndex = -1;
         }
         else {
             checkbox.setTitle(element.saneLabel);
@@ -331,6 +356,12 @@ let QuickPickItemElementRenderer = class QuickPickItemElementRenderer extends Ba
         element.element = data.entry ?? undefined;
         const mainItem = element.item;
         element.element.classList.toggle('not-pickable', element.item.pickable === false);
+        if (typeof mainItem.id === 'string') {
+            data.entry.setAttribute('data-quick-input-id', mainItem.id);
+        }
+        else {
+            data.entry.removeAttribute('data-quick-input-id');
+        }
         this.ensureCheckbox(element, data);
         const { labelHighlights, descriptionHighlights, detailHighlights } = element;
         // Icon
@@ -344,6 +375,7 @@ let QuickPickItemElementRenderer = class QuickPickItemElementRenderer extends Ba
             data.icon.style.backgroundImage = '';
             data.icon.className = mainItem.iconClass ? `quick-input-list-icon ${mainItem.iconClass}` : '';
         }
+        data.icon.style.color = mainItem.iconColor ? asCssVariable(mainItem.iconColor.id) : '';
         // Label
         let descriptionTitle;
         // if we have a tooltip, that will be the hover,
@@ -408,10 +440,12 @@ let QuickPickItemElementRenderer = class QuickPickItemElementRenderer extends Ba
         // Actions
         const buttons = mainItem.buttons;
         if (buttons && buttons.length) {
-            data.actionBar.push(buttons.map((button, index) => quickInputButtonToAction(button, `id-${index}`, () => element.fireButtonTriggered({ button, item: element.item }))), { icon: true, label: false });
+            const { primary, secondary } = quickInputButtonsToActionArrays(buttons, 'quick-input-item', (button) => element.fireButtonTriggered({ button, item: element.item }));
+            data.toolBar.setActions(primary, secondary);
             data.entry.classList.add('has-actions');
         }
         else {
+            data.toolBar.setActions([]);
             data.entry.classList.remove('has-actions');
         }
     }
@@ -436,18 +470,20 @@ let QuickPickItemElementRenderer = class QuickPickItemElementRenderer extends Ba
     }
 };
 QuickPickItemElementRenderer = QuickPickItemElementRenderer_1 = __decorate([
-    __param(1, IThemeService)
+    __param(2, IContextMenuService),
+    __param(3, IThemeService)
 ], QuickPickItemElementRenderer);
-class QuickPickSeparatorElementRenderer extends BaseQuickInputListRenderer {
-    constructor() {
-        super(...arguments);
+let QuickPickSeparatorElementRenderer = class QuickPickSeparatorElementRenderer extends BaseQuickInputListRenderer {
+    static { QuickPickSeparatorElementRenderer_1 = this; }
+    static { this.ID = 'quickpickseparator'; }
+    constructor(hoverDelegate, toggleStyles, contextMenuService) {
+        super(hoverDelegate, toggleStyles, contextMenuService);
         // This is a frequency map because sticky scroll re-uses the same renderer to render a second
         // instance of the same separator.
         this._visibleSeparatorsFrequency = new Map();
     }
-    static { this.ID = 'quickpickseparator'; }
     get templateId() {
-        return QuickPickSeparatorElementRenderer.ID;
+        return QuickPickSeparatorElementRenderer_1.ID;
     }
     get visibleSeparators() {
         return [...this._visibleSeparatorsFrequency.keys()];
@@ -494,10 +530,12 @@ class QuickPickSeparatorElementRenderer extends BaseQuickInputListRenderer {
         // Actions
         const buttons = mainItem.buttons;
         if (buttons && buttons.length) {
-            data.actionBar.push(buttons.map((button, index) => quickInputButtonToAction(button, `id-${index}`, () => element.fireSeparatorButtonTriggered({ button, separator: element.separator }))), { icon: true, label: false });
+            const { primary, secondary } = quickInputButtonsToActionArrays(buttons, 'quick-input-separator', (button) => element.fireSeparatorButtonTriggered({ button, separator: element.separator }));
+            data.toolBar.setActions(primary, secondary);
             data.entry.classList.add('has-actions');
         }
         else {
+            data.toolBar.setActions([]);
             data.entry.classList.remove('has-actions');
         }
         this.addSeparator(element);
@@ -521,17 +559,24 @@ class QuickPickSeparatorElementRenderer extends BaseQuickInputListRenderer {
             this._visibleSeparatorsFrequency.delete(separator);
         }
     }
-}
+};
+QuickPickSeparatorElementRenderer = QuickPickSeparatorElementRenderer_1 = __decorate([
+    __param(2, IContextMenuService)
+], QuickPickSeparatorElementRenderer);
 let QuickInputList = class QuickInputList extends Disposable {
-    constructor(parent, hoverDelegate, linkOpenerDelegate, id, instantiationService, accessibilityService) {
+    constructor(parent, hoverDelegate, linkOpenerDelegate, id, styles, instantiationService, accessibilityService) {
         super();
         this.parent = parent;
         this.hoverDelegate = hoverDelegate;
         this.linkOpenerDelegate = linkOpenerDelegate;
+        this.styles = styles;
         this.accessibilityService = accessibilityService;
-        //#region QuickInputList Events
-        this._onKeyDown = new Emitter();
-        this._onLeave = new Emitter();
+        this._onWillShowItemHover = this._register(new Emitter());
+        /**
+         * Fires synchronously before an item hover is shown and measured.
+         */
+        this.onWillShowItemHover = this._onWillShowItemHover.event;
+        this._onLeave = this._register(new Emitter());
         /**
          * Event that is fired when the tree would no longer have focus.
         */
@@ -544,11 +589,11 @@ let QuickInputList = class QuickInputList extends Disposable {
         this.onChangedCheckedCount = Event.fromObservable(this._checkedCountObservable, this._store);
         this._checkedElementsObservable = observableValueOpts({ equalsFn: equals }, new Array());
         this.onChangedCheckedElements = Event.fromObservable(this._checkedElementsObservable, this._store);
-        this._onButtonTriggered = new Emitter();
+        this._onButtonTriggered = this._register(new Emitter());
         this.onButtonTriggered = this._onButtonTriggered.event;
-        this._onSeparatorButtonTriggered = new Emitter();
+        this._onSeparatorButtonTriggered = this._register(new Emitter());
         this.onSeparatorButtonTriggered = this._onSeparatorButtonTriggered.event;
-        this._elementChecked = new Emitter();
+        this._elementChecked = this._register(new Emitter());
         this._elementCheckedEventBufferer = new EventBufferer();
         //#endregion
         this._hasCheckboxes = false;
@@ -564,8 +609,8 @@ let QuickInputList = class QuickInputList extends Disposable {
         this._sortByLabel = true;
         this._shouldLoop = true;
         this._container = append(this.parent, $('.quick-input-list'));
-        this._separatorRenderer = new QuickPickSeparatorElementRenderer(hoverDelegate);
-        this._itemRenderer = instantiationService.createInstance(QuickPickItemElementRenderer, hoverDelegate);
+        this._separatorRenderer = this._register(instantiationService.createInstance(QuickPickSeparatorElementRenderer, hoverDelegate, this.styles.toggle));
+        this._itemRenderer = this._register(instantiationService.createInstance(QuickPickItemElementRenderer, hoverDelegate, this.styles.toggle));
         this._tree = this._register(instantiationService.createInstance((WorkbenchObjectTree), 'QuickInput', this._container, new QuickInputItemDelegate(), [this._itemRenderer, this._separatorRenderer], {
             filter: {
                 filter(element) {
@@ -597,6 +642,8 @@ let QuickInputList = class QuickInputList extends Disposable {
             alwaysConsumeMouseWheel: true
         }));
         this._tree.getHTMLElement().id = id;
+        this._register(this._itemRenderer.onDidDisposeFocusedElement(() => this._tree.domFocus()));
+        this._register(this._separatorRenderer.onDidDisposeFocusedElement(() => this._tree.domFocus()));
         this._registerListeners();
     }
     //#region public getters/setters
@@ -669,7 +716,6 @@ let QuickInputList = class QuickInputList extends Disposable {
     //#endregion
     //#region register listeners
     _registerListeners() {
-        this._registerOnKeyDown();
         this._registerOnContainerClick();
         this._registerOnMouseMiddleClick();
         this._registerOnTreeModelChanged();
@@ -678,18 +724,6 @@ let QuickInputList = class QuickInputList extends Disposable {
         this._registerHoverListeners();
         this._registerSelectionChangeListener();
         this._registerSeparatorActionShowingListeners();
-    }
-    _registerOnKeyDown() {
-        // TODO: Should this be added at a higher level?
-        this._register(this._tree.onKeyDown(e => {
-            const event = new StandardKeyboardEvent(e);
-            switch (event.keyCode) {
-                case 10 /* KeyCode.Space */:
-                    this.toggleCheckbox();
-                    break;
-            }
-            this._onKeyDown.fire(event);
-        }));
     }
     _registerOnContainerClick() {
         this._register(addDisposableListener(this._container, EventType.CLICK, e => {
@@ -834,7 +868,10 @@ let QuickInputList = class QuickInputList extends Disposable {
             const elementsWithoutSeparators = e.elements.filter((e) => e instanceof QuickPickItemElement);
             if (elementsWithoutSeparators.length !== e.elements.length) {
                 if (e.elements.length === 1 && e.elements[0] instanceof QuickPickSeparatorElement) {
-                    this._tree.setFocus([e.elements[0].children[0]]);
+                    const firstItem = this._getFirstVisibleItem(e.elements[0]);
+                    if (firstItem) {
+                        this._tree.setFocus([firstItem]);
+                    }
                     this._tree.reveal(e.elements[0], 0);
                 }
                 this._tree.setSelection(elementsWithoutSeparators);
@@ -893,8 +930,8 @@ let QuickInputList = class QuickInputList extends Disposable {
         // Accessibility hack, unfortunately on next tick
         // https://github.com/microsoft/vscode/issues/211976
         if (this.accessibilityService.isScreenReaderOptimized()) {
-            setTimeout(() => {
-                // eslint-disable-next-line no-restricted-syntax
+            disposableTimeout(() => {
+                // eslint-disable-next-line eslint-js/no-restricted-syntax
                 const focusedElement = this._tree.getHTMLElement().querySelector(`.monaco-list-row.focused`);
                 const parent = focusedElement?.parentNode;
                 if (focusedElement && parent) {
@@ -902,7 +939,7 @@ let QuickInputList = class QuickInputList extends Disposable {
                     focusedElement.remove();
                     parent.insertBefore(focusedElement, nextSibling);
                 }
-            }, 0);
+            }, 0, this._elementDisposable);
         }
     }
     setFocusedElements(items) {
@@ -994,7 +1031,7 @@ let QuickInputList = class QuickInputList extends Disposable {
                         return false;
                     }
                     const parent = this._tree.getParentElement(e.element);
-                    if (parent === null || parent.children[0] !== e.element) {
+                    if (parent === null || this._getFirstVisibleItem(parent) !== e.element) {
                         this._tree.reveal(e.element);
                     }
                     else {
@@ -1024,7 +1061,7 @@ let QuickInputList = class QuickInputList extends Disposable {
                         return false;
                     }
                     const parent = this._tree.getParentElement(e.element);
-                    if (parent === null || parent.children[0] !== e.element) {
+                    if (parent === null || this._getFirstVisibleItem(parent) !== e.element) {
                         this._tree.reveal(e.element);
                     }
                     else {
@@ -1033,99 +1070,55 @@ let QuickInputList = class QuickInputList extends Disposable {
                     return true;
                 });
                 break;
-            case QuickPickFocus.NextSeparator: {
-                let foundSeparatorAsItem = false;
-                const before = this._tree.getFocus()[0];
-                this._tree.focusNext(undefined, true, undefined, (e) => {
-                    if (foundSeparatorAsItem) {
-                        // This should be the index right after the separator so it
-                        // is the item we want to focus.
-                        return true;
-                    }
-                    if (e.element instanceof QuickPickSeparatorElement) {
-                        foundSeparatorAsItem = true;
-                        // If the separator is visible, then we should just reveal its first child so it's not as jarring.
-                        if (this._separatorRenderer.isSeparatorVisible(e.element)) {
-                            this._tree.reveal(e.element.children[0]);
-                        }
-                        else {
-                            // If the separator is not visible, then we should
-                            // push it up to the top of the list.
-                            this._tree.reveal(e.element, 0);
-                        }
-                    }
-                    else if (e.element instanceof QuickPickItemElement) {
-                        if (e.element.separator) {
-                            if (this._itemRenderer.isItemWithSeparatorVisible(e.element)) {
-                                this._tree.reveal(e.element);
-                            }
-                            else {
-                                this._tree.reveal(e.element, 0);
-                            }
-                            return true;
-                        }
-                        else if (e.element === this._elementTree[0]) {
-                            // We should stop at the first item in the list if it's a regular item.
-                            this._tree.reveal(e.element, 0);
-                            return true;
-                        }
-                    }
-                    return false;
-                });
-                const after = this._tree.getFocus()[0];
-                if (before === after) {
-                    // If we didn't move, then we should just move to the end
-                    // of the list.
-                    this._tree.scrollTop = this._tree.scrollHeight;
-                    this._tree.focusLast(undefined, (e) => e.element instanceof QuickPickItemElement);
-                }
-                break;
-            }
+            case QuickPickFocus.NextSeparator:
             case QuickPickFocus.PreviousSeparator: {
-                let focusElement;
-                // If we are already sitting on an inline separator, then we
-                // have already found the _current_ separator and need to
-                // move to the previous one.
-                let foundSeparator = !!this._tree.getFocus()[0]?.separator;
-                this._tree.focusPrevious(undefined, true, undefined, (e) => {
-                    if (e.element instanceof QuickPickSeparatorElement) {
-                        if (foundSeparator) {
-                            if (!focusElement) {
-                                if (this._separatorRenderer.isSeparatorVisible(e.element)) {
-                                    this._tree.reveal(e.element);
-                                }
-                                else {
-                                    this._tree.reveal(e.element, 0);
-                                }
-                                focusElement = e.element.children[0];
-                            }
-                        }
-                        else {
-                            foundSeparator = true;
+                const sections = [];
+                const focused = this._tree.getFocus()[0];
+                const navigator = this._tree.navigate();
+                let separator;
+                let startsSection = true;
+                let currentSection = -1;
+                for (let element = navigator.first(); element; element = navigator.next()) {
+                    if (element instanceof QuickPickSeparatorElement) {
+                        separator = element;
+                        startsSection = true;
+                        if (element === focused) {
+                            currentSection = sections.length;
                         }
                     }
-                    else if (e.element instanceof QuickPickItemElement) {
-                        if (!focusElement) {
-                            if (e.element.separator) {
-                                if (this._itemRenderer.isItemWithSeparatorVisible(e.element)) {
-                                    this._tree.reveal(e.element);
-                                }
-                                else {
-                                    this._tree.reveal(e.element, 0);
-                                }
-                                focusElement = e.element;
-                            }
-                            else if (e.element === this._elementTree[0]) {
-                                // We should stop at the first item in the list if it's a regular item.
-                                this._tree.reveal(e.element, 0);
-                                return true;
-                            }
+                    else if (element instanceof QuickPickItemElement) {
+                        if (startsSection || element.separator) {
+                            sections.push({ item: element, separator });
                         }
+                        if (element === focused) {
+                            currentSection = sections.length - 1;
+                        }
+                        startsSection = false;
+                        separator = undefined;
                     }
-                    return false;
-                });
-                if (focusElement) {
-                    this._tree.setFocus([focusElement]);
+                }
+                if (!sections.length) {
+                    break;
+                }
+                const next = what === QuickPickFocus.NextSeparator;
+                const atSectionStart = focused !== undefined && (focused instanceof QuickPickSeparatorElement || focused === sections[currentSection]?.item);
+                const delta = next ? 1 : atSectionStart ? -1 : 0;
+                const section = sections[(currentSection + delta + sections.length) % sections.length];
+                if (next && section.item === focused) {
+                    this._tree.scrollTop = this._tree.scrollHeight;
+                    this._tree.focusLast(undefined, element => element.element instanceof QuickPickItemElement);
+                }
+                else {
+                    this._tree.setFocus([section.item]);
+                    if (section.separator && !this._separatorRenderer.isSeparatorVisible(section.separator)) {
+                        this._tree.reveal(section.separator, 0);
+                    }
+                    else if (section.item.separator && !this._itemRenderer.isItemWithSeparatorVisible(section.item)) {
+                        this._tree.reveal(section.item, 0);
+                    }
+                    else {
+                        this._tree.reveal(section.item);
+                    }
                 }
                 break;
             }
@@ -1144,6 +1137,49 @@ let QuickInputList = class QuickInputList extends Disposable {
             // Add some extra height so that it's clear there's more to scroll
             + 6}px` : '';
         this._tree.layout();
+        this.hideHoverIfMoved();
+    }
+    /**
+     * The item hover is positioned relative to the viewport, so it would be left behind when
+     * the quick input moves (e.g. the window is resized or the alignment changes).
+     */
+    hideHoverIfMoved() {
+        if (!this._lastHover || this._lastHover.isDisposed || !this._lastHoverListPosition) {
+            return;
+        }
+        const { top, left } = this._container.getBoundingClientRect();
+        if (top !== this._lastHoverListPosition.top || left !== this._lastHoverListPosition.left) {
+            // Removing a focused hover would move focus to the body and could close the picker
+            const hoverHadFocus = !!this._hoverHost && isAncestorOfActiveElement(this._hoverHost);
+            this.hoverDelegate.onDidHideHover?.();
+            this._lastHover.dispose();
+            if (hoverHadFocus) {
+                this.returnFocusFromHover();
+            }
+        }
+    }
+    returnFocusFromHover() {
+        if (this._hoverFocusReturn?.isConnected) {
+            this._hoverFocusReturn.focus();
+        }
+        else {
+            this._tree.domFocus();
+        }
+    }
+    getOrCreateHoverHost() {
+        if (!this._hoverHost) {
+            const hoverHost = this._hoverHost = append(this._container, $('.quick-input-list-hover-host'));
+            // The hover disposes itself on Escape, which would move focus to the body and hide the
+            // picker without restoring focus. Move focus back into the picker first and let the
+            // event continue so Escape still closes the hover and the picker. Match the hover's
+            // own unmodified Escape check so other combinations leave focus in the hover.
+            this._register(addDisposableListener(hoverHost, EventType.KEY_DOWN, e => {
+                if (new StandardKeyboardEvent(e).equals(9 /* KeyCode.Escape */) && isAncestorOfActiveElement(hoverHost)) {
+                    this.returnFocusFromHover();
+                }
+            }, true));
+        }
+        return this._hoverHost;
     }
     filter(query) {
         this._lastQueryString = query;
@@ -1259,6 +1295,15 @@ let QuickInputList = class QuickInputList extends Disposable {
     }
     //#endregion
     //#region private methods
+    _getFirstVisibleItem(separator) {
+        const navigator = this._tree.navigate(separator);
+        for (let element = navigator.next(); element; element = navigator.next()) {
+            if (element instanceof QuickPickItemElement) {
+                return element;
+            }
+        }
+        return undefined;
+    }
     _setElementsToTree(elements) {
         const treeElements = new Array();
         for (const element of elements) {
@@ -1318,6 +1363,9 @@ let QuickInputList = class QuickInputList extends Disposable {
         if (!element.element || !element.saneTooltip) {
             return;
         }
+        this._onWillShowItemHover.fire();
+        const activeElement = getActiveElement();
+        this._hoverFocusReturn = isHTMLElement(activeElement) && !(this._hoverHost && isAncestor(activeElement, this._hoverHost)) ? activeElement : undefined;
         this._lastHover = this.hoverDelegate.showHover({
             content: element.saneTooltip,
             target: element.element,
@@ -1327,11 +1375,15 @@ let QuickInputList = class QuickInputList extends Disposable {
             appearance: {
                 showPointer: true,
             },
-            container: this._container,
+            // Render inside the list so that focusing the hover does not hide the picker, but in
+            // a viewport-sized host so that the quick input widget neither clips nor sizes it
+            container: this.getOrCreateHoverHost(),
             position: {
                 hoverPosition: 1 /* HoverPosition.RIGHT */
             }
         }, false);
+        const { top, left } = this._container.getBoundingClientRect();
+        this._lastHoverListPosition = { top, left };
     }
 };
 __decorate([
@@ -1341,8 +1393,8 @@ __decorate([
     memoize
 ], QuickInputList.prototype, "onDidChangeSelection", null);
 QuickInputList = __decorate([
-    __param(4, IInstantiationService),
-    __param(5, IAccessibilityService)
+    __param(5, IInstantiationService),
+    __param(6, IAccessibilityService)
 ], QuickInputList);
 function matchesContiguousIconAware(query, target) {
     const { text, iconOffsets } = target;

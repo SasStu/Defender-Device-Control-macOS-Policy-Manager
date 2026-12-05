@@ -27,6 +27,14 @@ class ViewContentWidgets extends ViewPart {
     }
     dispose() {
         super.dispose();
+        // Widgets outlive the view, so detach their dom nodes to not keep this view's DOM alive (#146841)
+        for (const widget of Object.values(this._widgets)) {
+            const domNode = widget.domNode.domNode;
+            if (domNode.parentElement === this.domNode.domNode || domNode.parentElement === this.overflowingContentWidgetsDomNode.domNode) {
+                domNode.remove();
+                domNode.removeAttribute('monaco-visible-content-widget');
+            }
+        }
         this._widgets = {};
     }
     // --- begin event handlers
@@ -87,7 +95,9 @@ class ViewContentWidgets extends ViewPart {
     setWidgetPosition(widget, primaryAnchor, secondaryAnchor, preference, affinity) {
         const myWidget = this._widgets[widget.getId()];
         myWidget.setPosition(primaryAnchor, secondaryAnchor, preference, affinity);
-        this.setShouldRender();
+        if (!myWidget.useDisplayNone) {
+            this.setShouldRender();
+        }
     }
     removeWidget(widget) {
         const widgetId = widget.getId();
@@ -133,12 +143,13 @@ class Widget {
         this._viewDomNode = viewDomNode;
         this._actual = actual;
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         const allowOverflow = options.get(4 /* EditorOption.allowOverflow */);
         this.domNode = createFastDomNode(this._actual.getDomNode());
         this.id = this._actual.getId();
         this.allowEditorOverflow = (this._actual.allowEditorOverflow || false) && allowOverflow;
         this.suppressMouseDown = this._actual.suppressMouseDown || false;
+        this.useDisplayNone = this._actual.useDisplayNone || false;
         this._fixedOverflowWidgets = options.get(51 /* EditorOption.fixedOverflowWidgets */);
         this._contentWidth = layoutInfo.contentWidth;
         this._contentLeft = layoutInfo.contentLeft;
@@ -157,8 +168,8 @@ class Widget {
     }
     onConfigurationChanged(e) {
         const options = this._context.configuration.options;
-        if (e.hasChanged(165 /* EditorOption.layoutInfo */)) {
-            const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        if (e.hasChanged(169 /* EditorOption.layoutInfo */)) {
+            const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
             this._contentLeft = layoutInfo.contentLeft;
             this._contentWidth = layoutInfo.contentWidth;
             this._maxWidth = this._getMaxWidth();
@@ -194,7 +205,7 @@ class Widget {
     setPosition(primaryAnchor, secondaryAnchor, preference, affinity) {
         this._setPosition(affinity, primaryAnchor, secondaryAnchor);
         this._preference = preference;
-        if (this._primaryAnchor.viewPosition && this._preference && this._preference.length > 0) {
+        if (!this.useDisplayNone && this._primaryAnchor.viewPosition && this._preference && this._preference.length > 0) {
             // this content widget would like to be visible if possible
             // we change it from `display:none` to `display:block` even if it
             // might be outside the viewport such that we can measure its size

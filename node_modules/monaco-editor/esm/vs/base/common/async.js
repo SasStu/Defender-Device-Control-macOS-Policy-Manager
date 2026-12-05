@@ -1,5 +1,5 @@
 import { CancellationTokenSource } from './cancellation.js';
-import { BugIndicatingError, CancellationError } from './errors.js';
+import { BugIndicatingError, CancellationError, isCancellationError } from './errors.js';
 import { toDisposable, isDisposable } from './lifecycle.js';
 import { setTimeout0 } from './platform.js';
 import { MicrotaskDelay } from './symbols.js';
@@ -86,6 +86,23 @@ function raceCancellationError(promise, token) {
         promise.then(resolve, reject).finally(() => ref.dispose());
     });
 }
+function rejectIfNotCanceled(err) {
+    if (isCancellationError(err)) {
+        return undefined;
+    }
+    return Promise.reject(err);
+}
+function raceTimeout(promise, timeout, onTimeout) {
+    let promiseResolve = undefined;
+    const timer = setTimeout(() => {
+        promiseResolve?.(undefined);
+        onTimeout?.();
+    }, timeout);
+    return Promise.race([
+        promise.finally(() => clearTimeout(timer)),
+        new Promise(resolve => promiseResolve = resolve)
+    ]);
+}
 /**
  * A helper to prevent accumulation of sequential async tasks.
  *
@@ -135,8 +152,8 @@ class Throttler {
                     this.queuedPromiseFactory = null;
                     return result;
                 };
-                this.queuedPromise = new Promise(resolve => {
-                    this.activePromise.then(onComplete, onComplete).then(resolve);
+                this.queuedPromise = new Promise((resolve, reject) => {
+                    this.activePromise.then(onComplete, onComplete).then(resolve, reject);
                 });
             }
             return new Promise((resolve, reject) => {
@@ -156,6 +173,7 @@ class Throttler {
     }
     dispose() {
         this.cancellationTokenSource.cancel();
+        this.queuedPromiseFactory = null;
     }
 }
 const timeoutDeferred = (timeout, fn) => {
@@ -221,19 +239,21 @@ class Delayer {
         this.task = task;
         this.cancelTimeout();
         if (!this.completionPromise) {
-            this.completionPromise = new Promise((resolve, reject) => {
+            const completionPromise = new Promise((resolve, reject) => {
                 this.doResolve = resolve;
                 this.doReject = reject;
             }).then(() => {
+                if (this.completionPromise !== completionPromise) {
+                    // canceled after the delay elapsed, possibly followed by a new trigger
+                    throw new CancellationError();
+                }
                 this.completionPromise = null;
                 this.doResolve = null;
-                if (this.task) {
-                    const task = this.task;
-                    this.task = null;
-                    return task();
-                }
-                return undefined;
+                const task = this.task;
+                this.task = null;
+                return task();
             });
+            this.completionPromise = completionPromise;
         }
         const fn = () => {
             this.deferred = null;
@@ -247,6 +267,7 @@ class Delayer {
     }
     cancel() {
         this.cancelTimeout();
+        this.task = null;
         if (this.completionPromise) {
             this.doReject?.(new CancellationError());
             this.completionPromise = null;
@@ -541,7 +562,7 @@ class RunOnceScheduler {
  * doesn't support it.
  *
  * @param callback The callback to run when idle, this includes an
- * [IdleDeadline] that provides the time alloted for the idle callback by the
+ * [IdleDeadline] that provides the time allotted for the idle callback by the
  * browser. Not respecting this deadline will result in a degraded user
  * experience.
  * @param timeout A timeout at which point to queue no longer wait for an idle
@@ -889,6 +910,40 @@ class AsyncIterableProducer {
             }
         });
     }
+    static tee(iterable) {
+        let emitter1;
+        let emitter2;
+        const defer = new DeferredPromise();
+        const start = async () => {
+            if (!emitter1 || !emitter2) {
+                return; // not yet ready
+            }
+            try {
+                for await (const item of iterable) {
+                    emitter1.emitOne(item);
+                    emitter2.emitOne(item);
+                }
+            }
+            catch (err) {
+                emitter1.reject(err);
+                emitter2.reject(err);
+            }
+            finally {
+                defer.complete();
+            }
+        };
+        const p1 = new AsyncIterableProducer(async (emitter) => {
+            emitter1 = emitter;
+            start();
+            return defer.p;
+        });
+        const p2 = new AsyncIterableProducer(async (emitter) => {
+            emitter2 = emitter;
+            start();
+            return defer.p;
+        });
+        return [p1, p2];
+    }
     map(mapFn) {
         return AsyncIterableProducer.map(this, mapFn);
     }
@@ -935,4 +990,4 @@ class CancelableAsyncIterableProducer extends AsyncIterableProducer {
     }
 }
 
-export { AbstractIdleValue, AsyncIterableProducer, CancelableAsyncIterableProducer, DeferredPromise, Delayer, GlobalIdleValue, IntervalTimer, Promises, RunOnceScheduler, TaskQueue, ThrottledDelayer, Throttler, TimeoutTimer, _runWhenIdle, createCancelableAsyncIterableProducer, createCancelablePromise, disposableTimeout, first, isThenable, raceCancellation, raceCancellationError, runWhenGlobalIdle, timeout };
+export { AbstractIdleValue, AsyncIterableProducer, CancelableAsyncIterableProducer, DeferredPromise, Delayer, GlobalIdleValue, IntervalTimer, Promises, RunOnceScheduler, TaskQueue, ThrottledDelayer, Throttler, TimeoutTimer, _runWhenIdle, createCancelableAsyncIterableProducer, createCancelablePromise, disposableTimeout, first, isThenable, raceCancellation, raceCancellationError, raceTimeout, rejectIfNotCanceled, runWhenGlobalIdle, timeout };

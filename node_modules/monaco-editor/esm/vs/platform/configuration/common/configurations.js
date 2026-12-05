@@ -4,6 +4,10 @@ import { ConfigurationModel } from './configurationModels.js';
 import { Extensions } from './configurationRegistry.js';
 import { Registry } from '../../registry/common/platform.js';
 
+/*---------------------------------------------------------------------------------------------
+ *  Copyright (c) Microsoft Corporation. All rights reserved.
+ *  Licensed under the MIT License. See License.txt in the project root for license information.
+ *--------------------------------------------------------------------------------------------*/
 class DefaultConfiguration extends Disposable {
     get configurationModel() {
         return this._configurationModel;
@@ -22,8 +26,20 @@ class DefaultConfiguration extends Disposable {
     }
     resetConfigurationModel() {
         this._configurationModel = ConfigurationModel.createEmptyModel(this.logService);
-        const properties = Registry.as(Extensions.Configuration).getConfigurationProperties();
+        const properties = this.getConfigurationProperties();
         this.updateConfigurationModel(Object.keys(properties), properties);
+    }
+    getConfigurationProperties() {
+        const registry = Registry.as(Extensions.Configuration);
+        const properties = { ...registry.getConfigurationProperties() };
+        // Hidden experimental settings need defaults and change events too, while
+        // remaining absent from the schemas used by the Settings UI.
+        for (const [key, property] of Object.entries(registry.getExcludedConfigurationProperties())) {
+            if (property.experiment) {
+                properties[key] = property;
+            }
+        }
+        return properties;
     }
     updateConfigurationModel(properties, configurationProperties) {
         const configurationDefaultsOverrides = this.getConfigurationDefaultOverrides();
@@ -34,12 +50,15 @@ class DefaultConfiguration extends Disposable {
                 this._configurationModel.setValue(key, defaultOverrideValue);
             }
             else if (propertySchema) {
-                this._configurationModel.setValue(key, deepClone(propertySchema.default));
+                this._configurationModel.setValue(key, this.getDefaultValue(key, propertySchema));
             }
             else {
                 this._configurationModel.removeValue(key);
             }
         }
+    }
+    getDefaultValue(_key, propertySchema) {
+        return deepClone(propertySchema.default);
     }
 }
 

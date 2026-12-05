@@ -10,6 +10,7 @@ import { Selection } from '../../common/core/selection.js';
 import { ViewEventHandler } from '../../common/viewEventHandler.js';
 import { MouseWheelClassifier } from '../../../base/browser/ui/scrollbar/scrollableElement.js';
 import { TopBottomDragScrolling, LeftRightDragScrolling } from './dragScrolling.js';
+import { TextDirection } from '../../common/model.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -25,7 +26,7 @@ class MouseHandler extends ViewEventHandler {
         this.mouseTargetFactory = new MouseTargetFactory(this._context, viewHelper);
         this._mouseDownOperation = this._register(new MouseDownOperation(this._context, this.viewController, this.viewHelper, this.mouseTargetFactory, (e, testEventTarget) => this._createMouseTarget(e, testEventTarget), (e) => this._getMouseColumn(e)));
         this.lastMouseLeaveTime = -1;
-        this._height = this._context.configuration.options.get(165 /* EditorOption.layoutInfo */).height;
+        this._height = this._context.configuration.options.get(169 /* EditorOption.layoutInfo */).height;
         const mouseEvents = new EditorMouseEventFactory(this.viewHelper.viewDomNode);
         this._register(mouseEvents.onContextMenu(this.viewHelper.viewDomNode, (e) => this._onContextMenu(e, true)));
         this._register(mouseEvents.onMouseMove(this.viewHelper.viewDomNode, (e) => {
@@ -75,7 +76,7 @@ class MouseHandler extends ViewEventHandler {
         let gestureAccumulatedDelta = 0;
         const onMouseWheel = (browserEvent) => {
             this.viewController.emitMouseWheel(browserEvent);
-            if (!this._context.configuration.options.get(84 /* EditorOption.mouseWheelZoom */)) {
+            if (!this._context.configuration.options.get(85 /* EditorOption.mouseWheelZoom */)) {
                 return;
             }
             const e = new StandardWheelEvent(browserEvent);
@@ -127,9 +128,9 @@ class MouseHandler extends ViewEventHandler {
     }
     // --- begin event handlers
     onConfigurationChanged(e) {
-        if (e.hasChanged(165 /* EditorOption.layoutInfo */)) {
+        if (e.hasChanged(169 /* EditorOption.layoutInfo */)) {
             // layout change
-            const height = this._context.configuration.options.get(165 /* EditorOption.layoutInfo */).height;
+            const height = this._context.configuration.options.get(169 /* EditorOption.layoutInfo */).height;
             if (this._height !== height) {
                 this._height = height;
                 this._mouseDownOperation.onHeightChanged();
@@ -216,7 +217,7 @@ class MouseHandler extends ViewEventHandler {
         const targetIsContent = (t.type === 6 /* MouseTargetType.CONTENT_TEXT */ || t.type === 7 /* MouseTargetType.CONTENT_EMPTY */);
         const targetIsGutter = (t.type === 2 /* MouseTargetType.GUTTER_GLYPH_MARGIN */ || t.type === 3 /* MouseTargetType.GUTTER_LINE_NUMBERS */ || t.type === 4 /* MouseTargetType.GUTTER_LINE_DECORATIONS */);
         const targetIsLineNumbers = (t.type === 3 /* MouseTargetType.GUTTER_LINE_NUMBERS */);
-        const selectOnLineNumbers = this._context.configuration.options.get(125 /* EditorOption.selectOnLineNumbers */);
+        const selectOnLineNumbers = this._context.configuration.options.get(128 /* EditorOption.selectOnLineNumbers */);
         const targetIsViewZone = (t.type === 8 /* MouseTargetType.CONTENT_VIEW_ZONE */ || t.type === 5 /* MouseTargetType.GUTTER_VIEW_ZONE */);
         const targetIsWidget = (t.type === 9 /* MouseTargetType.CONTENT_WIDGET */);
         let shouldHandle = e.leftButton || e.middleButton;
@@ -270,9 +271,6 @@ class MouseDownOperation extends Disposable {
         this._isActive = false;
         this._lastMouseEvent = null;
     }
-    dispose() {
-        super.dispose();
-    }
     isActive() {
         return this._isActive;
     }
@@ -322,7 +320,7 @@ class MouseDownOperation extends Disposable {
         // Overwrite the detail of the MouseEvent, as it will be sent out in an event and contributions might rely on it.
         e.detail = this._mouseState.count;
         const options = this._context.configuration.options;
-        if (!options.get(104 /* EditorOption.readOnly */)
+        if (!options.get(106 /* EditorOption.readOnly */)
             && options.get(42 /* EditorOption.dragAndDrop */)
             && !options.get(28 /* EditorOption.columnSelection */)
             && !this._mouseState.altKey // we don't support multiple mouse
@@ -403,11 +401,12 @@ class MouseDownOperation extends Disposable {
             return MouseTarget.createOutsideEditor(mouseColumn, new Position(belowLineNumber, model.getLineMaxColumn(belowLineNumber)), 'below', outsideDistance);
         }
         const possibleLineNumber = viewLayout.getLineNumberAtVerticalOffset(viewLayout.getCurrentScrollTop() + e.relativePos.y);
-        const layoutInfo = this._context.configuration.options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = this._context.configuration.options.get(169 /* EditorOption.layoutInfo */);
         const xLeftBoundary = layoutInfo.contentLeft;
         if (e.relativePos.x <= xLeftBoundary) {
             const outsideDistance = xLeftBoundary - e.relativePos.x;
-            return MouseTarget.createOutsideEditor(mouseColumn, new Position(possibleLineNumber, 1), 'left', outsideDistance);
+            const isRtl = model.getTextDirection(possibleLineNumber) === TextDirection.RTL;
+            return MouseTarget.createOutsideEditor(mouseColumn, new Position(possibleLineNumber, isRtl ? model.getLineMaxColumn(possibleLineNumber) : 1), 'left', outsideDistance);
         }
         const contentRight = (layoutInfo.minimap.minimapLeft === 0
             ? layoutInfo.width - layoutInfo.verticalScrollbarWidth // Happens when minimap is hidden
@@ -415,7 +414,8 @@ class MouseDownOperation extends Disposable {
         const xRightBoundary = contentRight;
         if (e.relativePos.x >= xRightBoundary) {
             const outsideDistance = e.relativePos.x - xRightBoundary;
-            return MouseTarget.createOutsideEditor(mouseColumn, new Position(possibleLineNumber, model.getLineMaxColumn(possibleLineNumber)), 'right', outsideDistance);
+            const isRtl = model.getTextDirection(possibleLineNumber) === TextDirection.RTL;
+            return MouseTarget.createOutsideEditor(mouseColumn, new Position(possibleLineNumber, isRtl ? 1 : model.getLineMaxColumn(possibleLineNumber)), 'right', outsideDistance);
         }
         return null;
     }

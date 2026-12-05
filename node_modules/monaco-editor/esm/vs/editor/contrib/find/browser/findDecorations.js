@@ -4,6 +4,7 @@ import { ModelDecorationOptions } from '../../../common/model/textModel.js';
 import '../../../../platform/theme/common/colorUtils.js';
 import '../../../../platform/theme/common/colors/baseColors.js';
 import '../../../../platform/theme/common/colors/chartsColors.js';
+import '../../../../platform/theme/common/colors/confettiColors.js';
 import { overviewRulerFindMatchForeground } from '../../../../platform/theme/common/colors/editorColors.js';
 import '../../../../platform/theme/common/colors/inputColors.js';
 import '../../../../platform/theme/common/colors/listColors.js';
@@ -87,7 +88,7 @@ class FindDecorations {
         const candidates = this._editor.getModel().getDecorationsInRange(desiredRange);
         for (const candidate of candidates) {
             const candidateOpts = candidate.options;
-            if (candidateOpts === FindDecorations._FIND_MATCH_DECORATION || candidateOpts === FindDecorations._CURRENT_FIND_MATCH_DECORATION) {
+            if (candidateOpts === FindDecorations._FIND_MATCH_DECORATION || candidateOpts === FindDecorations._FIND_MATCH_NO_OVERVIEW_DECORATION || candidateOpts === FindDecorations._CURRENT_FIND_MATCH_DECORATION) {
                 return this._getDecorationIndex(candidate.id);
             }
         }

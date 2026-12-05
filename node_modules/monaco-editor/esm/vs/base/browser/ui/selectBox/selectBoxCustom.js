@@ -2,7 +2,7 @@ import { localize } from '../../../../nls.js';
 import { equals } from '../../../common/arrays.js';
 import { Emitter, Event } from '../../../common/event.js';
 import { KeyCodeUtils } from '../../../common/keyCodes.js';
-import { Disposable, DisposableStore } from '../../../common/lifecycle.js';
+import { Disposable, DisposableStore, MutableDisposable } from '../../../common/lifecycle.js';
 import { isMacintosh } from '../../../common/platform.js';
 import { asCssValueWithDefault } from '../../cssValue.js';
 import { $ as $$1, append, addDisposableListener, EventHelper, EventType, addStandardDisposableListener, getWindow, getDomNodePagePosition, getTotalWidth, isAncestor } from '../../dom.js';
@@ -21,7 +21,11 @@ import './selectBoxCustom.css';
  *--------------------------------------------------------------------------------------------*/
 const $ = $$1;
 const SELECT_OPTION_ENTRY_TEMPLATE_ID = 'selectOption.entry.template';
+const SELECT_OPTION_HEIGHT = 22;
 class SelectListRenderer {
+    constructor() {
+        this.elements = new Map();
+    }
     get templateId() { return SELECT_OPTION_ENTRY_TEMPLATE_ID; }
     renderTemplate(container) {
         const data = Object.create(null);
@@ -33,6 +37,11 @@ class SelectListRenderer {
     }
     renderElement(element, index, templateData) {
         const data = templateData;
+        if (data.element) {
+            this.elements.delete(data.element);
+        }
+        data.element = element;
+        this.elements.set(element, data.root);
         const text = element.text;
         const detail = element.detail;
         const decoratorRight = element.decoratorRight;
@@ -48,9 +57,22 @@ class SelectListRenderer {
             // Make sure we do class removal from prior template rendering
             data.root.classList.remove('option-disabled');
         }
+        // Separator option - show a CSS border instead of text characters
+        if (element.isSeparator) {
+            data.root.classList.add('option-separator');
+            data.root.classList.add('option-disabled');
+        }
+        else {
+            data.root.classList.remove('option-separator');
+        }
     }
-    disposeTemplate(_templateData) {
-        // noop
+    disposeTemplate(templateData) {
+        if (templateData.element) {
+            this.elements.delete(templateData.element);
+        }
+    }
+    getElement(element) {
+        return this.elements.get(element);
     }
 }
 class SelectBoxList extends Disposable {
@@ -60,9 +82,11 @@ class SelectBoxList extends Disposable {
     constructor(options, selected, contextViewProvider, styles, selectBoxOptions) {
         super();
         this.options = [];
+        this.listOptionIndexes = [];
         this._currentSelection = 0;
         this._hasDetails = false;
         this._selectionDetailsDisposables = this._register(new DisposableStore());
+        this._optionDescriptionHover = this._register(new MutableDisposable());
         this._skipLayout = false;
         this._sticky = false; // for dev purposes only
         this._isVisible = false;
@@ -75,8 +99,7 @@ class SelectBoxList extends Disposable {
             this.selectBoxOptions.minBottomMargin = 0;
         }
         this.selectElement = document.createElement('select');
-        // Use custom CSS vars for padding calculation
-        this.selectElement.className = 'monaco-select-box monaco-select-box-dropdown-padding';
+        this.selectElement.className = 'monaco-select-box';
         if (typeof this.selectBoxOptions.ariaLabel === 'string') {
             this.selectElement.setAttribute('aria-label', this.selectBoxOptions.ariaLabel);
         }
@@ -102,8 +125,8 @@ class SelectBoxList extends Disposable {
         }
     }
     // IDelegate - List renderer
-    getHeight() {
-        return 22;
+    getHeight(_element) {
+        return SELECT_OPTION_HEIGHT;
     }
     getTemplateId() {
         return SELECT_OPTION_ENTRY_TEMPLATE_ID;
@@ -112,8 +135,6 @@ class SelectBoxList extends Disposable {
         // SetUp ContextView container to hold select Dropdown
         this.contextViewProvider = contextViewProvider;
         this.selectDropDownContainer = $$1('.monaco-select-box-dropdown-container');
-        // Use custom CSS vars for padding calculation (shared with parent select)
-        this.selectDropDownContainer.classList.add('monaco-select-box-dropdown-padding');
         // Setup container for select option details
         this.selectionDetailsPane = append(this.selectDropDownContainer, $('.select-box-details-pane'));
         // Create span flex box item/div we can measure and control
@@ -149,7 +170,7 @@ class SelectBoxList extends Disposable {
         this._register(addDisposableListener(this.selectElement, EventType.CLICK, (e) => {
             EventHelper.stop(e);
             if (this._isVisible) {
-                this.hideSelectDropDown(true);
+                this.cancelSelectDropDown(true);
             }
             else {
                 this.showSelectDropDown();
@@ -168,7 +189,7 @@ class SelectBoxList extends Disposable {
         this._register(addDisposableListener(this.selectElement, 'touchend', (e) => {
             EventHelper.stop(e);
             if (listIsVisibleOnTouchStart) {
-                this.hideSelectDropDown(true);
+                this.cancelSelectDropDown(true);
             }
             else {
                 this.showSelectDropDown();
@@ -206,7 +227,7 @@ class SelectBoxList extends Disposable {
             this._cachedMaxDetailsHeight = undefined;
             this.options.forEach((option, index) => {
                 this.selectElement.add(this.createOption(option.text, index, option.isDisabled));
-                if (typeof option.description === 'string') {
+                if (typeof option.description === 'string' && !this.selectBoxOptions.showOptionDescriptionHovers) {
                     this._hasDetails = true;
                 }
             });
@@ -220,7 +241,26 @@ class SelectBoxList extends Disposable {
     setOptionsList() {
         // Mirror options in drop-down
         // Populate select list for non-native select mode
-        this.selectList?.splice(0, this.selectList.length, this.options);
+        this.listOptionIndexes = [];
+        for (let index = 0; index < this.options.length; index++) {
+            if (!this.selectBoxOptions.hideDisabledOptions || !this.options[index].isDisabled) {
+                this.listOptionIndexes.push(index);
+            }
+        }
+        this.selectList?.splice(0, this.selectList.length, this.listOptionIndexes.map(index => this.options[index]));
+    }
+    getListIndex(optionIndex) {
+        return this.listOptionIndexes.indexOf(optionIndex);
+    }
+    getOptionIndex(listIndex) {
+        return this.listOptionIndexes[listIndex];
+    }
+    focusOption(optionIndex) {
+        const listIndex = this.getListIndex(optionIndex);
+        if (listIndex >= 0) {
+            this.selectList.reveal(listIndex);
+            this.selectList.setFocus([listIndex]);
+        }
     }
     select(index) {
         if (index >= 0 && index < this.options.length) {
@@ -289,12 +329,12 @@ class SelectBoxList extends Disposable {
         if (this.styles.listHoverBackground) {
             content.push(`.monaco-select-box-dropdown-container > .select-box-dropdown-list-container .monaco-list .monaco-list-row:not(.option-disabled):not(.focused):hover { background-color: ${this.styles.listHoverBackground} !important; }`);
         }
-        // Match quick input outline styles - ignore for disabled options
+        // Match action widget outline styles - ignore for disabled options
         if (this.styles.listFocusOutline) {
-            content.push(`.monaco-select-box-dropdown-container > .select-box-dropdown-list-container .monaco-list .monaco-list-row.focused { outline: 1.6px dotted ${this.styles.listFocusOutline} !important; outline-offset: -1.6px !important; }`);
+            content.push(`.monaco-select-box-dropdown-container > .select-box-dropdown-list-container .monaco-list .monaco-list-row.focused { outline: 1px solid ${this.styles.listFocusOutline} !important; outline-offset: -1px !important; }`);
         }
         if (this.styles.listHoverOutline) {
-            content.push(`.monaco-select-box-dropdown-container > .select-box-dropdown-list-container .monaco-list .monaco-list-row:not(.option-disabled):not(.focused):hover { outline: 1.6px dashed ${this.styles.listHoverOutline} !important; outline-offset: -1.6px !important; }`);
+            content.push(`.monaco-select-box-dropdown-container > .select-box-dropdown-list-container .monaco-list .monaco-list-row:not(.option-disabled):not(.focused):hover { outline: 1px solid ${this.styles.listHoverOutline} !important; outline-offset: -1px !important; }`);
         }
         // Clear list styles on focus and on hover for disabled options
         content.push(`.monaco-select-box-dropdown-container > .select-box-dropdown-list-container .monaco-list .monaco-list-row.option-disabled.focused { background-color: transparent !important; color: inherit !important; outline: none !important; }`);
@@ -312,11 +352,9 @@ class SelectBoxList extends Disposable {
     styleList() {
         const background = this.styles.selectBackground ?? '';
         const listBackground = asCssValueWithDefault(this.styles.selectListBackground, background);
+        this.selectDropDownContainer.style.backgroundColor = listBackground;
         this.selectDropDownListContainer.style.backgroundColor = listBackground;
         this.selectionDetailsPane.style.backgroundColor = listBackground;
-        const optionsBorder = this.styles.focusBorder ?? '';
-        this.selectDropDownContainer.style.outlineColor = optionsBorder;
-        this.selectDropDownContainer.style.outlineOffset = '-1px';
         this.selectList.style(this.styles);
     }
     createOption(value, index, disabled) {
@@ -335,6 +373,7 @@ class SelectBoxList extends Disposable {
         // Lazily create and populate list only at open, moved from constructor
         this.createSelectList(this.selectDropDownContainer);
         this.setOptionsList();
+        this._currentSelection = this.selected;
         // This allows us to flip the position based on measurement
         // Set drop-down position above/below from required height and margins
         // If pre-layout cannot fit at least one option do not show drop-down
@@ -346,9 +385,9 @@ class SelectBoxList extends Disposable {
             },
             onHide: () => {
                 this.selectDropDownContainer.classList.remove('visible');
-                this.selectElement.classList.remove('synthetic-focus');
             },
-            anchorPosition: this._dropDownPosition
+            anchorPosition: this._dropDownPosition,
+            layer: this.selectBoxOptions.contextViewLayer,
         }, this.selectBoxOptions.optionsAsChildren ? this.container : undefined);
         // Hide so we can relay out
         this._isVisible = true;
@@ -359,28 +398,40 @@ class SelectBoxList extends Disposable {
             layout: () => this.layoutSelectDropDown(),
             onHide: () => {
                 this.selectDropDownContainer.classList.remove('visible');
-                this.selectElement.classList.remove('synthetic-focus');
             },
-            anchorPosition: this._dropDownPosition
+            anchorPosition: this._dropDownPosition,
+            layer: this.selectBoxOptions.contextViewLayer,
         }, this.selectBoxOptions.optionsAsChildren ? this.container : undefined);
-        // Track initial selection the case user escape, blur
-        this._currentSelection = this.selected;
         this._isVisible = true;
         this.selectElement.setAttribute('aria-expanded', 'true');
+        const focusedListIndex = this.selectList.getFocus()[0];
+        if (focusedListIndex !== undefined) {
+            this.showOptionDescriptionHover(focusedListIndex);
+        }
     }
     hideSelectDropDown(focusSelect) {
         if (!this.contextViewProvider || !this._isVisible) {
             return;
         }
         this._isVisible = false;
+        this._optionDescriptionHover.clear();
         this.selectElement.setAttribute('aria-expanded', 'false');
         if (focusSelect) {
             this.selectElement.focus();
         }
         this.contextViewProvider.hideContextView();
     }
+    cancelSelectDropDown(focusSelect) {
+        this.select(this._currentSelection);
+        this.hideSelectDropDown(focusSelect);
+    }
     renderSelectDropDown(container, preLayoutPosition) {
         container.appendChild(this.selectDropDownContainer);
+        // Inherit font-size from the select button so the dropdown matches
+        const computedFontSize = getWindow(this.selectElement).getComputedStyle(this.selectElement).fontSize;
+        if (computedFontSize) {
+            this.selectDropDownContainer.style.fontSize = computedFontSize;
+        }
         // Pre-Layout allows us to change position
         this.layoutSelectDropDown(preLayoutPosition);
         return {
@@ -414,26 +465,24 @@ class SelectBoxList extends Disposable {
             this.selectDropDownContainer.classList.add('visible');
             const window = getWindow(this.selectElement);
             const selectPosition = getDomNodePagePosition(this.selectElement);
-            const styles = getWindow(this.selectElement).getComputedStyle(this.selectElement);
-            const verticalPadding = parseFloat(styles.getPropertyValue('--dropdown-padding-top')) + parseFloat(styles.getPropertyValue('--dropdown-padding-bottom'));
             const maxSelectDropDownHeightBelow = (window.innerHeight - selectPosition.top - selectPosition.height - (this.selectBoxOptions.minBottomMargin || 0));
             const maxSelectDropDownHeightAbove = (selectPosition.top - SelectBoxList.DEFAULT_DROPDOWN_MINIMUM_TOP_MARGIN);
             // Determine optimal width - min(longest option), opt(parent select, excluding margins), max(ContextView controlled)
             const selectWidth = this.selectElement.offsetWidth;
             const selectMinWidth = this.setWidthControlElement(this.widthControlElement);
-            const selectOptimalWidth = Math.max(selectMinWidth, Math.round(selectWidth)).toString() + 'px';
+            const selectOptimalWidth = `${Math.max(selectMinWidth, Math.round(selectWidth))}px`;
             this.selectDropDownContainer.style.width = selectOptimalWidth;
             // Get initial list height and determine space above and below
             this.selectList.getHTMLElement().style.height = '';
             this.selectList.layout();
-            let listHeight = this.selectList.contentHeight;
+            let listHeight = Math.min(this.selectList.contentHeight, (this.selectBoxOptions.maxVisibleOptions ?? Infinity) * SELECT_OPTION_HEIGHT);
             if (this._hasDetails && this._cachedMaxDetailsHeight === undefined) {
                 this._cachedMaxDetailsHeight = this.measureMaxDetailsHeight();
             }
             const maxDetailsPaneHeight = this._hasDetails ? this._cachedMaxDetailsHeight : 0;
-            const minRequiredDropDownHeight = listHeight + verticalPadding + maxDetailsPaneHeight;
-            const maxVisibleOptionsBelow = ((Math.floor((maxSelectDropDownHeightBelow - verticalPadding - maxDetailsPaneHeight) / this.getHeight())));
-            const maxVisibleOptionsAbove = ((Math.floor((maxSelectDropDownHeightAbove - verticalPadding - maxDetailsPaneHeight) / this.getHeight())));
+            const minRequiredDropDownHeight = listHeight + maxDetailsPaneHeight;
+            const maxVisibleOptionsBelow = ((Math.floor((maxSelectDropDownHeightBelow - maxDetailsPaneHeight) / SELECT_OPTION_HEIGHT)));
+            const maxVisibleOptionsAbove = ((Math.floor((maxSelectDropDownHeightAbove - maxDetailsPaneHeight) / SELECT_OPTION_HEIGHT)));
             // If we are only doing pre-layout check/adjust position only
             // Calculate vertical space available, flip up if insufficient
             // Use reflected padding on parent select, ContextView style
@@ -447,11 +496,15 @@ class SelectBoxList extends Disposable {
                     // Indicate we cannot open
                     return false;
                 }
-                // Determine if we have to flip up
+                // Fall back to the other side when the preferred side cannot show enough options.
                 // Always show complete list items - never more than Max available vertical height
-                if (maxVisibleOptionsBelow < SelectBoxList.DEFAULT_MINIMUM_VISIBLE_OPTIONS
-                    && maxVisibleOptionsAbove > maxVisibleOptionsBelow
-                    && this.options.length > maxVisibleOptionsBelow) {
+                const preferAbove = this.selectBoxOptions.anchorPosition === 1 /* AnchorPosition.ABOVE */;
+                const preferredVisibleOptions = preferAbove ? maxVisibleOptionsAbove : maxVisibleOptionsBelow;
+                const otherVisibleOptions = preferAbove ? maxVisibleOptionsBelow : maxVisibleOptionsAbove;
+                const flip = preferredVisibleOptions < SelectBoxList.DEFAULT_MINIMUM_VISIBLE_OPTIONS
+                    && otherVisibleOptions > preferredVisibleOptions
+                    && Math.min(this.selectList.length, this.selectBoxOptions.maxVisibleOptions ?? Infinity) > preferredVisibleOptions;
+                if (preferAbove ? !flip : flip) {
                     this._dropDownPosition = 1 /* AnchorPosition.ABOVE */;
                     this.selectDropDownListContainer.remove();
                     this.selectionDetailsPane.remove();
@@ -492,36 +545,44 @@ class SelectBoxList extends Disposable {
                 }
                 // Adjust list height to max from select bottom to margin (default/minBottomMargin)
                 if (minRequiredDropDownHeight > maxSelectDropDownHeightBelow) {
-                    listHeight = (maxVisibleOptionsBelow * this.getHeight());
+                    listHeight = (maxVisibleOptionsBelow * SELECT_OPTION_HEIGHT);
                 }
             }
             else {
                 if (minRequiredDropDownHeight > maxSelectDropDownHeightAbove) {
-                    listHeight = (maxVisibleOptionsAbove * this.getHeight());
+                    listHeight = (maxVisibleOptionsAbove * SELECT_OPTION_HEIGHT);
                 }
             }
             // Set adjusted list height and relayout
+            this.selectList.getHTMLElement().style.height = `${listHeight}px`;
             this.selectList.layout(listHeight);
             this.selectList.domFocus();
             // Finally set focus on selected item
             if (this.selectList.length > 0) {
-                this.selectList.setFocus([this.selected || 0]);
-                this.selectList.reveal(this.selectList.getFocus()[0] || 0);
+                let selectedListIndex = this.getListIndex(this.selected);
+                if (selectedListIndex < 0) {
+                    selectedListIndex = 0;
+                    this.selected = this.getOptionIndex(selectedListIndex);
+                    this.select(this.selected);
+                }
+                this.selectList.reveal(selectedListIndex);
+                this.selectList.setFocus([selectedListIndex]);
             }
             if (this._hasDetails) {
                 // Leave the selectDropDownContainer to size itself according to children (list + details) - #57447
-                this.selectList.getHTMLElement().style.height = (listHeight + verticalPadding) + 'px';
                 this.selectDropDownContainer.style.height = '';
             }
             else {
-                this.selectDropDownContainer.style.height = (listHeight + verticalPadding) + 'px';
+                this.selectDropDownContainer.style.height = `${listHeight}px`;
             }
-            this.updateDetail(this.selected);
+            if (this._hasDetails) {
+                this.updateDetail(this.selected);
+            }
+            else {
+                this.selectionDetailsPane.style.display = 'none';
+            }
             this.selectDropDownContainer.style.width = selectOptimalWidth;
-            // Maintain focus outline on parent select as well as list container - tabindex for focus
             this.selectDropDownListContainer.setAttribute('tabindex', '0');
-            this.selectElement.classList.add('synthetic-focus');
-            this.selectDropDownContainer.classList.add('synthetic-focus');
             return true;
         }
         else {
@@ -542,7 +603,7 @@ class SelectBoxList extends Disposable {
                     longestLength = len;
                 }
             });
-            container.textContent = this.options[longest].text + (!!this.options[longest].decoratorRight ? (this.options[longest].decoratorRight + ' ') : '');
+            container.textContent = this.options[longest].text + (!!this.options[longest].decoratorRight ? `${this.options[longest].decoratorRight} ` : '');
             elementWidth = getTotalWidth(container);
         }
         return elementWidth;
@@ -562,6 +623,9 @@ class SelectBoxList extends Disposable {
             mouseSupport: false,
             accessibilityProvider: {
                 getAriaLabel: element => {
+                    if (element.isSeparator) {
+                        return localize(17, "separator");
+                    }
                     let label = element.text;
                     if (element.detail) {
                         label += `. ${element.detail}`;
@@ -574,7 +638,7 @@ class SelectBoxList extends Disposable {
                     }
                     return label;
                 },
-                getWidgetAriaLabel: () => localize(16, "Select Box"),
+                getWidgetAriaLabel: () => localize(18, "Select Box"),
                 getRole: () => isMacintosh ? '' : 'option',
                 getWidgetRole: () => 'listbox'
             }
@@ -598,7 +662,7 @@ class SelectBoxList extends Disposable {
         this._register(Event.chain(onSelectDropDownKeyDown, $ => $.filter(e => (e.keyCode >= 21 /* KeyCode.Digit0 */ && e.keyCode <= 56 /* KeyCode.KeyZ */) || (e.keyCode >= 85 /* KeyCode.Semicolon */ && e.keyCode <= 113 /* KeyCode.NumpadDivide */)))(this.onCharacter, this));
         // SetUp list mouse controller - control navigation, disabled items, focus
         this._register(addDisposableListener(this.selectList.getHTMLElement(), EventType.POINTER_UP, e => this.onPointerUp(e)));
-        this._register(this.selectList.onMouseOver(e => typeof e.index !== 'undefined' && this.selectList.setFocus([e.index])));
+        this._register(this.selectList.onMouseOver(e => typeof e.index !== 'undefined' && !e.element?.isDisabled && this.selectList.setFocus([e.index])));
         this._register(this.selectList.onDidChangeFocus(e => this.onListFocus(e)));
         this._register(addDisposableListener(this.selectDropDownContainer, EventType.FOCUS_OUT, e => {
             if (!this._isVisible || isAncestor(e.relatedTarget, this.selectDropDownContainer)) {
@@ -630,14 +694,13 @@ class SelectBoxList extends Disposable {
         if (!listRowElement) {
             return;
         }
-        const index = Number(listRowElement.getAttribute('data-index'));
+        const index = this.getOptionIndex(Number(listRowElement.getAttribute('data-index')));
         const disabled = listRowElement.classList.contains('option-disabled');
         // Ignore mouse selection of disabled options
         if (index >= 0 && index < this.options.length && !disabled) {
             this.selected = index;
             this.select(this.selected);
-            this.selectList.setFocus([this.selected]);
-            this.selectList.reveal(this.selectList.getFocus()[0]);
+            this.focusOption(this.selected);
             // Only fire if selection change
             if (this.selected !== this._currentSelection) {
                 // Set current = selected
@@ -658,11 +721,7 @@ class SelectBoxList extends Disposable {
         if (this._sticky) {
             return;
         }
-        if (this.selected !== this._currentSelection) {
-            // Reset selected to current if no change
-            this.select(this._currentSelection);
-        }
-        this.hideSelectDropDown(false);
+        this.cancelSelectDropDown(false);
     }
     renderDescriptionMarkdown(text, actionHandler) {
         const cleanRenderedMarkdown = (element) => {
@@ -685,10 +744,30 @@ class SelectBoxList extends Disposable {
     // List Focus Change - passive - update details pane with newly focused element's data
     onListFocus(e) {
         // Skip during initial layout
-        if (!this._isVisible || !this._hasDetails) {
+        if (!this._isVisible) {
             return;
         }
-        this.updateDetail(e.indexes[0]);
+        const listIndex = e.indexes[0];
+        const optionIndex = this.getOptionIndex(listIndex);
+        if (this._hasDetails) {
+            this.updateDetail(optionIndex);
+        }
+        this.showOptionDescriptionHover(listIndex);
+    }
+    showOptionDescriptionHover(listIndex) {
+        if (!this.selectBoxOptions.showOptionDescriptionHovers) {
+            return;
+        }
+        const option = this.options[this.getOptionIndex(listIndex)];
+        const description = option?.description;
+        const target = option ? this.listRenderer.getElement(option) : undefined;
+        this._optionDescriptionHover.value = description && target
+            ? getBaseLayerHoverDelegate().showDelayedHover({
+                content: description,
+                target,
+                position: { hoverPosition: 1 /* HoverPosition.RIGHT */ },
+            }, { groupId: 'select-box-option-description' })
+            : undefined;
     }
     updateDetail(selectedIndex) {
         // Reset
@@ -721,12 +800,16 @@ class SelectBoxList extends Disposable {
     onEscape(e) {
         EventHelper.stop(e);
         // Reset selection to value when opened
-        this.select(this._currentSelection);
-        this.hideSelectDropDown(true);
+        this.cancelSelectDropDown(true);
     }
     // List exit - active - hide ContextView dropdown, return focus to parent select, fire onDidSelect if change
     onEnter(e) {
         EventHelper.stop(e);
+        // Ignore if current selection is disabled (e.g. separator)
+        if (this.options[this.selected]?.isDisabled) {
+            this.hideSelectDropDown(true);
+            return;
+        }
         // Only fire if selection change
         if (this.selected !== this._currentSelection) {
             this._currentSelection = this.selected;
@@ -740,42 +823,39 @@ class SelectBoxList extends Disposable {
         }
         this.hideSelectDropDown(true);
     }
-    // List navigation - have to handle a disabled option (jump over)
+    // List navigation - have to handle disabled options (jump over)
     onDownArrow(e) {
         if (this.selected < this.options.length - 1) {
             EventHelper.stop(e, true);
-            // Skip disabled options
-            const nextOptionDisabled = this.options[this.selected + 1].isDisabled;
-            if (nextOptionDisabled && this.options.length > this.selected + 2) {
-                this.selected += 2;
+            // Skip over all contiguous disabled options
+            let next = this.selected + 1;
+            while (next < this.options.length && this.options[next].isDisabled) {
+                next++;
             }
-            else if (nextOptionDisabled) {
+            if (next >= this.options.length) {
                 return;
             }
-            else {
-                this.selected++;
-            }
+            this.selected = next;
             // Set focus/selection - only fire event when closing drop-down or on blur
             this.select(this.selected);
-            this.selectList.setFocus([this.selected]);
-            this.selectList.reveal(this.selectList.getFocus()[0]);
+            this.focusOption(this.selected);
         }
     }
     onUpArrow(e) {
         if (this.selected > 0) {
             EventHelper.stop(e, true);
-            // Skip disabled options
-            const previousOptionDisabled = this.options[this.selected - 1].isDisabled;
-            if (previousOptionDisabled && this.selected > 1) {
-                this.selected -= 2;
+            // Skip over all contiguous disabled options
+            let prev = this.selected - 1;
+            while (prev >= 0 && this.options[prev].isDisabled) {
+                prev--;
             }
-            else {
-                this.selected--;
+            if (prev < 0) {
+                return;
             }
+            this.selected = prev;
             // Set focus/selection - only fire event when closing drop-down or on blur
             this.select(this.selected);
-            this.selectList.setFocus([this.selected]);
-            this.selectList.reveal(this.selectList.getFocus()[0]);
+            this.focusOption(this.selected);
         }
     }
     onPageUp(e) {
@@ -783,13 +863,18 @@ class SelectBoxList extends Disposable {
         this.selectList.focusPreviousPage();
         // Allow scrolling to settle
         setTimeout(() => {
-            this.selected = this.selectList.getFocus()[0];
-            // Shift selection down if we land on a disabled option
-            if (this.options[this.selected].isDisabled && this.selected < this.options.length - 1) {
-                this.selected++;
-                this.selectList.setFocus([this.selected]);
+            let candidate = this.selectList.getFocus()[0];
+            // Shift selection up if we land on a disabled option
+            while (candidate > 0 && this.options[this.getOptionIndex(candidate)].isDisabled) {
+                candidate--;
             }
-            this.selectList.reveal(this.selected);
+            const optionIndex = this.getOptionIndex(candidate);
+            if (this.options[optionIndex].isDisabled) {
+                return;
+            }
+            this.selected = optionIndex;
+            this.selectList.reveal(candidate);
+            this.selectList.setFocus([candidate]);
             this.select(this.selected);
         }, 1);
     }
@@ -798,13 +883,18 @@ class SelectBoxList extends Disposable {
         this.selectList.focusNextPage();
         // Allow scrolling to settle
         setTimeout(() => {
-            this.selected = this.selectList.getFocus()[0];
-            // Shift selection up if we land on a disabled option
-            if (this.options[this.selected].isDisabled && this.selected > 0) {
-                this.selected--;
-                this.selectList.setFocus([this.selected]);
+            let candidate = this.selectList.getFocus()[0];
+            // Shift selection down if we land on a disabled option
+            while (candidate < this.selectList.length - 1 && this.options[this.getOptionIndex(candidate)].isDisabled) {
+                candidate++;
             }
-            this.selectList.reveal(this.selected);
+            const optionIndex = this.getOptionIndex(candidate);
+            if (this.options[optionIndex].isDisabled) {
+                return;
+            }
+            this.selected = optionIndex;
+            this.selectList.reveal(candidate);
+            this.selectList.setFocus([candidate]);
             this.select(this.selected);
         }, 1);
     }
@@ -813,12 +903,15 @@ class SelectBoxList extends Disposable {
         if (this.options.length < 2) {
             return;
         }
-        this.selected = 0;
-        if (this.options[this.selected].isDisabled && this.selected > 1) {
-            this.selected++;
+        let candidate = 0;
+        while (candidate < this.options.length - 1 && this.options[candidate].isDisabled) {
+            candidate++;
         }
-        this.selectList.setFocus([this.selected]);
-        this.selectList.reveal(this.selected);
+        if (this.options[candidate].isDisabled) {
+            return;
+        }
+        this.selected = candidate;
+        this.focusOption(this.selected);
         this.select(this.selected);
     }
     onEnd(e) {
@@ -826,12 +919,15 @@ class SelectBoxList extends Disposable {
         if (this.options.length < 2) {
             return;
         }
-        this.selected = this.options.length - 1;
-        if (this.options[this.selected].isDisabled && this.selected > 1) {
-            this.selected--;
+        let candidate = this.options.length - 1;
+        while (candidate > 0 && this.options[candidate].isDisabled) {
+            candidate--;
         }
-        this.selectList.setFocus([this.selected]);
-        this.selectList.reveal(this.selected);
+        if (this.options[candidate].isDisabled) {
+            return;
+        }
+        this.selected = candidate;
+        this.focusOption(this.selected);
         this.select(this.selected);
     }
     // Mimic option first character navigation of native select
@@ -842,8 +938,7 @@ class SelectBoxList extends Disposable {
             optionIndex = (i + this.selected + 1) % this.options.length;
             if (this.options[optionIndex].text.charAt(0).toUpperCase() === ch && !this.options[optionIndex].isDisabled) {
                 this.select(optionIndex);
-                this.selectList.setFocus([optionIndex]);
-                this.selectList.reveal(this.selectList.getFocus()[0]);
+                this.focusOption(optionIndex);
                 EventHelper.stop(e);
                 break;
             }

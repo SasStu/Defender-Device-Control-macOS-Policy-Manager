@@ -1,4 +1,5 @@
 import { equals, distinct } from '../../../base/common/arrays.js';
+import { setObjectProperty } from '../../../base/common/json.js';
 import { ResourceMap } from '../../../base/common/map.js';
 import { deepClone, equals as equals$1, deepFreeze } from '../../../base/common/objects.js';
 import { isObject } from '../../../base/common/types.js';
@@ -18,18 +19,18 @@ class ConfigurationModel {
     static createEmptyModel(logService) {
         return new ConfigurationModel({}, [], [], undefined, logService);
     }
-    constructor(_contents, _keys, _overrides, raw, logService) {
+    constructor(_contents, _keys, _overrides, _raw, logService) {
         this._contents = _contents;
         this._keys = _keys;
         this._overrides = _overrides;
-        this.raw = raw;
+        this._raw = _raw;
         this.logService = logService;
         this.overrideConfigurations = new Map();
     }
     get rawConfiguration() {
         if (!this._rawConfiguration) {
-            if (this.raw) {
-                const rawConfigurationModels = (Array.isArray(this.raw) ? this.raw : [this.raw]).map(raw => {
+            if (this._raw) {
+                const rawConfigurationModels = (Array.isArray(this._raw) ? this._raw : [this._raw]).map(raw => {
                     if (raw instanceof ConfigurationModel) {
                         return raw;
                     }
@@ -54,6 +55,15 @@ class ConfigurationModel {
     }
     get keys() {
         return this._keys;
+    }
+    get raw() {
+        if (!this._raw) {
+            return undefined;
+        }
+        if (Array.isArray(this._raw) && this._raw.every(raw => raw instanceof ConfigurationModel)) {
+            return undefined;
+        }
+        return this._raw;
     }
     isEmpty() {
         return this._keys.length === 0 && Object.keys(this._contents).length === 0 && this._overrides.length === 0;
@@ -103,9 +113,9 @@ class ConfigurationModel {
         const contents = deepClone(this.contents);
         const overrides = deepClone(this.overrides);
         const keys = [...this.keys];
-        const raws = this.raw ? Array.isArray(this.raw) ? [...this.raw] : [this.raw] : [this];
+        const raws = this._raw ? Array.isArray(this._raw) ? [...this._raw] : [this._raw] : [this];
         for (const other of others) {
-            raws.push(...(other.raw ? Array.isArray(other.raw) ? other.raw : [other.raw] : [other]));
+            raws.push(...(other._raw ? Array.isArray(other._raw) ? other._raw : [other._raw] : [other]));
             if (other.isEmpty()) {
                 continue;
             }
@@ -150,19 +160,19 @@ class ConfigurationModel {
                     contentsForKey = overrideContentsForKey;
                 }
             }
-            contents[key] = contentsForKey;
+            setObjectProperty(contents, key, contentsForKey);
         }
         return new ConfigurationModel(contents, this.keys, this.overrides, undefined, this.logService);
     }
     mergeContents(source, target) {
         for (const key of Object.keys(target)) {
-            if (key in source) {
+            if (Object.hasOwn(source, key)) {
                 if (isObject(source[key]) && isObject(target[key])) {
                     this.mergeContents(source[key], target[key]);
                     continue;
                 }
             }
-            source[key] = deepClone(target[key]);
+            setObjectProperty(source, key, deepClone(target[key]));
         }
     }
     getContentsForOverrideIdentifer(identifier) {
@@ -218,11 +228,12 @@ class ConfigurationModel {
             this.keys.push(key);
         }
         if (OVERRIDE_PROPERTY_REGEX.test(key)) {
+            const overrideContents = this.contents[key];
             const identifiers = overrideIdentifiersFromKey(key);
             const override = {
                 identifiers,
-                keys: Object.keys(this.contents[key]),
-                contents: toValuesTree(this.contents[key], message => this.logService.error(message)),
+                keys: Object.keys(overrideContents),
+                contents: toValuesTree(overrideContents, message => this.logService.error(message)),
             };
             const index = this.overrides.findIndex(o => equals(o.identifiers, identifiers));
             if (index !== -1) {
@@ -270,19 +281,21 @@ class ConfigurationModelParser {
         const raw = {};
         const restricted = [];
         for (const key in properties) {
+            if (!Object.hasOwn(properties, key)) {
+                continue;
+            }
             if (OVERRIDE_PROPERTY_REGEX.test(key) && filterOverriddenProperties) {
                 const result = this.filter(properties[key], configurationProperties, excludedConfigurationProperties, false, options);
-                raw[key] = result.raw;
+                setObjectProperty(raw, key, result.raw);
                 hasExcludedProperties = hasExcludedProperties || result.hasExcludedProperties;
                 restricted.push(...result.restricted);
             }
             else {
-                const propertySchema = configurationProperties[key];
-                if (propertySchema?.restricted) {
-                    restricted.push(key);
-                }
-                if (this.shouldInclude(key, propertySchema, excludedConfigurationProperties, options)) {
-                    raw[key] = properties[key];
+                const result = this.filterProperty(key, properties[key], configurationProperties, excludedConfigurationProperties, options);
+                restricted.push(...result.restricted);
+                hasExcludedProperties = hasExcludedProperties || result.hasExcludedProperties;
+                if (result.included) {
+                    setObjectProperty(raw, key, result.value);
                 }
                 else {
                     hasExcludedProperties = true;
@@ -291,7 +304,68 @@ class ConfigurationModelParser {
         }
         return { raw, restricted, hasExcludedProperties };
     }
-    shouldInclude(key, propertySchema, excludedConfigurationProperties, options) {
+    filterProperty(path, value, configurationProperties, excludedConfigurationProperties, options) {
+        const propertySchema = Object.hasOwn(configurationProperties, path) ? configurationProperties[path] : undefined;
+        const excludedPropertySchema = Object.hasOwn(excludedConfigurationProperties, path) ? excludedConfigurationProperties[path] : undefined;
+        if (propertySchema) {
+            return { included: this.shouldInclude(path, propertySchema, excludedPropertySchema, options), value, restricted: propertySchema.restricted ? [path] : [], hasExcludedProperties: false };
+        }
+        if (!isObject(value) || Array.isArray(value)) {
+            return this.filterUnregisteredLeaf(path, value, excludedPropertySchema, configurationProperties, excludedConfigurationProperties, options);
+        }
+        // Excluded properties can themselves be object-typed (e.g. `mcp.enterpriseManagedAuth.idp`), so treat them as a leaf too.
+        if (excludedPropertySchema) {
+            return { included: this.shouldInclude(path, propertySchema, excludedPropertySchema, options), value, restricted: [], hasExcludedProperties: false };
+        }
+        // If the whole object is explicitly excluded, do not recurse into its children.
+        if (options.exclude?.includes(path)) {
+            return { included: false, value, restricted: [], hasExcludedProperties: false };
+        }
+        const keys = Object.keys(value);
+        if (keys.length === 0) {
+            return this.filterUnregisteredLeaf(path, value, excludedPropertySchema, configurationProperties, excludedConfigurationProperties, options);
+        }
+        const nested = {};
+        const restricted = [];
+        let included = false;
+        let hasExcludedProperties = false;
+        for (const key of keys) {
+            const result = this.filterProperty(`${path}.${key}`, value[key], configurationProperties, excludedConfigurationProperties, options);
+            if (result.restricted.length) {
+                restricted.push(...result.restricted);
+            }
+            hasExcludedProperties = hasExcludedProperties || result.hasExcludedProperties;
+            if (result.included) {
+                setObjectProperty(nested, key, result.value);
+                included = true;
+            }
+            else {
+                hasExcludedProperties = true;
+            }
+        }
+        return { included, value: nested, restricted, hasExcludedProperties };
+    }
+    filterUnregisteredLeaf(path, value, excludedPropertySchema, configurationProperties, excludedConfigurationProperties, options) {
+        const ancestor = excludedPropertySchema ? undefined : this.findRegisteredAncestor(path, configurationProperties, excludedConfigurationProperties);
+        if (ancestor) {
+            return { included: this.shouldInclude(ancestor.path, ancestor.schema, ancestor.excludedSchema, options), value, restricted: ancestor.schema?.restricted ? [ancestor.path] : [], hasExcludedProperties: false };
+        }
+        return { included: this.shouldInclude(path, undefined, excludedPropertySchema, options), value, restricted: [], hasExcludedProperties: false };
+    }
+    findRegisteredAncestor(path, configurationProperties, excludedConfigurationProperties) {
+        let index = path.lastIndexOf('.');
+        while (index > 0) {
+            const ancestorPath = path.substring(0, index);
+            const schema = Object.hasOwn(configurationProperties, ancestorPath) ? configurationProperties[ancestorPath] : undefined;
+            const excludedSchema = Object.hasOwn(excludedConfigurationProperties, ancestorPath) ? excludedConfigurationProperties[ancestorPath] : undefined;
+            if (schema || excludedSchema) {
+                return { path: ancestorPath, schema, excludedSchema };
+            }
+            index = path.lastIndexOf('.', index - 1);
+        }
+        return undefined;
+    }
+    shouldInclude(key, propertySchema, excludedPropertySchema, options) {
         if (options.exclude?.includes(key)) {
             return false;
         }
@@ -304,7 +378,7 @@ class ConfigurationModelParser {
         if (options.skipUnregistered && !propertySchema) {
             return false;
         }
-        const schema = propertySchema ?? excludedConfigurationProperties[key];
+        const schema = propertySchema ?? excludedPropertySchema;
         const scope = schema ? typeof schema.scope !== 'undefined' ? schema.scope : 4 /* ConfigurationScope.WINDOW */ : undefined;
         if (scope === undefined || options.scopes === undefined) {
             return true;
@@ -316,8 +390,9 @@ class ConfigurationModelParser {
         for (const key of Object.keys(raw)) {
             if (OVERRIDE_PROPERTY_REGEX.test(key)) {
                 const overrideRaw = {};
-                for (const keyInOverrideRaw in raw[key]) {
-                    overrideRaw[keyInOverrideRaw] = raw[key][keyInOverrideRaw];
+                const rawKey = raw[key];
+                for (const keyInOverrideRaw in rawKey) {
+                    overrideRaw[keyInOverrideRaw] = rawKey[keyInOverrideRaw];
                 }
                 overrides.push({
                     identifiers: overrideIdentifiersFromKey(key),
@@ -348,14 +423,71 @@ class ConfigurationInspectValue {
     toInspectValue(inspectValue) {
         return inspectValue?.value !== undefined || inspectValue?.override !== undefined || inspectValue?.overrides !== undefined ? inspectValue : undefined;
     }
+    get defaultInspectValue() {
+        if (!this._defaultInspectValue) {
+            this._defaultInspectValue = this.defaultConfiguration.inspect(this.key, this.overrides.overrideIdentifier);
+        }
+        return this._defaultInspectValue;
+    }
+    get defaultValue() {
+        return this.defaultInspectValue.merged;
+    }
+    get policyInspectValue() {
+        if (this._policyInspectValue === undefined) {
+            this._policyInspectValue = this.policyConfiguration ? this.policyConfiguration.inspect(this.key) : null;
+        }
+        return this._policyInspectValue;
+    }
+    get policyValue() {
+        return this.policyInspectValue?.merged;
+    }
+    get applicationInspectValue() {
+        if (this._applicationInspectValue === undefined) {
+            this._applicationInspectValue = this.applicationConfiguration ? this.applicationConfiguration.inspect(this.key) : null;
+        }
+        return this._applicationInspectValue;
+    }
+    get applicationValue() {
+        return this.applicationInspectValue?.merged;
+    }
     get userInspectValue() {
         if (!this._userInspectValue) {
             this._userInspectValue = this.userConfiguration.inspect(this.key, this.overrides.overrideIdentifier);
         }
         return this._userInspectValue;
     }
+    get userValue() {
+        return this.userInspectValue.merged;
+    }
     get user() {
         return this.toInspectValue(this.userInspectValue);
+    }
+    get workspaceInspectValue() {
+        if (this._workspaceInspectValue === undefined) {
+            this._workspaceInspectValue = this.workspaceConfiguration ? this.workspaceConfiguration.inspect(this.key, this.overrides.overrideIdentifier) : null;
+        }
+        return this._workspaceInspectValue;
+    }
+    get workspaceValue() {
+        return this.workspaceInspectValue?.merged;
+    }
+    get workspaceFolderInspectValue() {
+        if (this._workspaceFolderInspectValue === undefined) {
+            this._workspaceFolderInspectValue = this.folderConfigurationModel ? this.folderConfigurationModel.inspect(this.key, this.overrides.overrideIdentifier) : null;
+        }
+        return this._workspaceFolderInspectValue;
+    }
+    get workspaceFolderValue() {
+        return this.workspaceFolderInspectValue?.merged;
+    }
+    get memoryInspectValue() {
+        if (this._memoryInspectValue === undefined) {
+            this._memoryInspectValue = this.memoryConfigurationModel.inspect(this.key, this.overrides.overrideIdentifier);
+        }
+        return this._memoryInspectValue;
+    }
+    get memoryValue() {
+        return this.memoryInspectValue.merged;
     }
 }
 class Configuration {

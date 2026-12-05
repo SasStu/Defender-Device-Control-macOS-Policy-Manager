@@ -1,9 +1,9 @@
-import { trackFocus, getTotalWidth, getDomNodePagePosition, getTopLeftOffset, getComputedStyle } from '../../../../base/browser/dom.js';
+import { trackFocus, addDisposableListener, isHTMLElement, getTotalWidth, getDomNodePagePosition, getTopLeftOffset, getComputedStyle } from '../../../../base/browser/dom.js';
 import { alert } from '../../../../base/browser/ui/aria/aria.js';
 import { Toggle } from '../../../../base/browser/ui/toggle/toggle.js';
 import { Sash } from '../../../../base/browser/ui/sash/sash.js';
 import { Widget } from '../../../../base/browser/ui/widget.js';
-import { Delayer } from '../../../../base/common/async.js';
+import { Delayer, disposableTimeout } from '../../../../base/common/async.js';
 import { Codicon } from '../../../../base/common/codicons.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
 import { toDisposable } from '../../../../base/common/lifecycle.js';
@@ -11,14 +11,15 @@ import { isLinux, isMacintosh } from '../../../../base/common/platform.js';
 import { format } from '../../../../base/common/strings.js';
 import './findWidget.css';
 import { Range } from '../../../common/core/range.js';
-import { MATCHES_LIMIT, CONTEXT_FIND_INPUT_FOCUSED, CONTEXT_REPLACE_INPUT_FOCUSED, FIND_IDS } from './findModel.js';
+import { MATCHES_LIMIT, CONTEXT_FIND_INPUT_FOCUSED, CONTEXT_REPLACE_INPUT_FOCUSED, CONTEXT_FIND_WIDGET_FOCUSED, FIND_IDS } from './findModel.js';
 import { localize } from '../../../../nls.js';
 import { ContextScopedFindInput, ContextScopedReplaceInput } from '../../../../platform/history/browser/contextScopedHistoryWidget.js';
 import { showHistoryKeybindingHint } from '../../../../platform/history/browser/historyWidgetKeybindingHint.js';
 import { asCssVariable } from '../../../../platform/theme/common/colorUtils.js';
 import { contrastBorder } from '../../../../platform/theme/common/colors/baseColors.js';
 import '../../../../platform/theme/common/colors/chartsColors.js';
-import { editorFindMatchHighlightBorder, editorFindRangeHighlightBorder, editorFindMatchForeground, editorFindMatchHighlightForeground } from '../../../../platform/theme/common/colors/editorColors.js';
+import '../../../../platform/theme/common/colors/confettiColors.js';
+import { editorFindMatchHighlightBorder, editorFindRangeHighlightBorder, editorFindMatchHighlightForeground, editorFindMatchForeground } from '../../../../platform/theme/common/colors/editorColors.js';
 import { inputActiveOptionForeground, inputActiveOptionBorder, inputActiveOptionBackground } from '../../../../platform/theme/common/colors/inputColors.js';
 import '../../../../platform/theme/common/colors/listColors.js';
 import '../../../../platform/theme/common/colors/menuColors.js';
@@ -37,28 +38,28 @@ import { defaultToggleStyles, defaultInputBoxStyles } from '../../../../platform
  *  Copyright (c) Microsoft Corporation. All rights reserved.
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
-const findCollapsedIcon = registerIcon('find-collapsed', Codicon.chevronRight, localize(956, 'Icon to indicate that the editor find widget is collapsed.'));
-const findExpandedIcon = registerIcon('find-expanded', Codicon.chevronDown, localize(957, 'Icon to indicate that the editor find widget is expanded.'));
-const findSelectionIcon = registerIcon('find-selection', Codicon.selection, localize(958, 'Icon for \'Find in Selection\' in the editor find widget.'));
-const findReplaceIcon = registerIcon('find-replace', Codicon.replace, localize(959, 'Icon for \'Replace\' in the editor find widget.'));
-const findReplaceAllIcon = registerIcon('find-replace-all', Codicon.replaceAll, localize(960, 'Icon for \'Replace All\' in the editor find widget.'));
-const findPreviousMatchIcon = registerIcon('find-previous-match', Codicon.arrowUp, localize(961, 'Icon for \'Find Previous\' in the editor find widget.'));
-const findNextMatchIcon = registerIcon('find-next-match', Codicon.arrowDown, localize(962, 'Icon for \'Find Next\' in the editor find widget.'));
-const NLS_FIND_DIALOG_LABEL = localize(963, "Find / Replace");
-const NLS_FIND_INPUT_LABEL = localize(964, "Find");
-const NLS_FIND_INPUT_PLACEHOLDER = localize(965, "Find");
-const NLS_PREVIOUS_MATCH_BTN_LABEL = localize(966, "Previous Match");
-const NLS_NEXT_MATCH_BTN_LABEL = localize(967, "Next Match");
-const NLS_TOGGLE_SELECTION_FIND_TITLE = localize(968, "Find in Selection");
-const NLS_CLOSE_BTN_LABEL = localize(969, "Close");
-const NLS_REPLACE_INPUT_LABEL = localize(970, "Replace");
-const NLS_REPLACE_INPUT_PLACEHOLDER = localize(971, "Replace");
-const NLS_REPLACE_BTN_LABEL = localize(972, "Replace");
-const NLS_REPLACE_ALL_BTN_LABEL = localize(973, "Replace All");
-const NLS_TOGGLE_REPLACE_MODE_BTN_LABEL = localize(974, "Toggle Replace");
-const NLS_MATCHES_COUNT_LIMIT_TITLE = localize(975, "Only the first {0} results are highlighted, but all find operations work on the entire text.", MATCHES_LIMIT);
-const NLS_MATCHES_LOCATION = localize(976, "{0} of {1}");
-const NLS_NO_RESULTS = localize(977, "No results");
+const findCollapsedIcon = registerIcon('find-collapsed', Codicon.chevronRight, localize(1018, 'Icon to indicate that the editor find widget is collapsed.'));
+const findExpandedIcon = registerIcon('find-expanded', Codicon.chevronDown, localize(1019, 'Icon to indicate that the editor find widget is expanded.'));
+const findSelectionIcon = registerIcon('find-selection', Codicon.selection, localize(1020, 'Icon for \'Find in Selection\' in the editor find widget.'));
+const findReplaceIcon = registerIcon('find-replace', Codicon.replace, localize(1021, 'Icon for \'Replace\' in the editor find widget.'));
+const findReplaceAllIcon = registerIcon('find-replace-all', Codicon.replaceAll, localize(1022, 'Icon for \'Replace All\' in the editor find widget.'));
+const findPreviousMatchIcon = registerIcon('find-previous-match', Codicon.arrowUp, localize(1023, 'Icon for \'Find Previous\' in the editor find widget.'));
+const findNextMatchIcon = registerIcon('find-next-match', Codicon.arrowDown, localize(1024, 'Icon for \'Find Next\' in the editor find widget.'));
+const NLS_FIND_DIALOG_LABEL = localize(1025, "Find / Replace");
+const NLS_FIND_INPUT_LABEL = localize(1026, "Find");
+const NLS_FIND_INPUT_PLACEHOLDER = localize(1027, "Find");
+const NLS_PREVIOUS_MATCH_BTN_LABEL = localize(1028, "Previous Match");
+const NLS_NEXT_MATCH_BTN_LABEL = localize(1029, "Next Match");
+const NLS_TOGGLE_SELECTION_FIND_TITLE = localize(1030, "Find in Selection");
+const NLS_CLOSE_BTN_LABEL = localize(1031, "Close");
+const NLS_REPLACE_INPUT_LABEL = localize(1032, "Replace");
+const NLS_REPLACE_INPUT_PLACEHOLDER = localize(1033, "Replace");
+const NLS_REPLACE_BTN_LABEL = localize(1034, "Replace");
+const NLS_REPLACE_ALL_BTN_LABEL = localize(1035, "Replace All");
+const NLS_TOGGLE_REPLACE_MODE_BTN_LABEL = localize(1036, "Toggle Replace");
+const NLS_MATCHES_COUNT_LIMIT_TITLE = localize(1037, "Only the first {0} results are highlighted, but all find operations work on the entire text.", MATCHES_LIMIT);
+const NLS_MATCHES_LOCATION = localize(1038, "{0} of {1}");
+const NLS_NO_RESULTS = localize(1039, "No results");
 const FIND_WIDGET_INITIAL_WIDTH = 419;
 const PART_WIDTH = 275;
 const FIND_INPUT_AREA_WIDTH = PART_WIDTH - 54;
@@ -91,12 +92,16 @@ function stopPropagationForMultiLineDownwards(event, value, textarea) {
 }
 class FindWidget extends Widget {
     static { this.ID = 'editor.contrib.findWidget'; }
-    constructor(codeEditor, controller, state, contextViewProvider, keybindingService, contextKeyService, _hoverService, _findWidgetSearchHistory, _replaceWidgetHistory) {
+    constructor(codeEditor, controller, state, contextViewProvider, keybindingService, contextKeyService, _hoverService, _findWidgetSearchHistory, _replaceWidgetHistory, _configurationService, _accessibilityService) {
         super();
         this._hoverService = _hoverService;
         this._findWidgetSearchHistory = _findWidgetSearchHistory;
         this._replaceWidgetHistory = _replaceWidgetHistory;
+        this._configurationService = _configurationService;
+        this._accessibilityService = _accessibilityService;
         this._cachedHeight = null;
+        this._lastFocusedInputWasReplace = false;
+        this._lastFocusedElement = null;
         this._revealTimeouts = [];
         this._codeEditor = codeEditor;
         this._controller = controller;
@@ -107,6 +112,7 @@ class FindWidget extends Widget {
         this._isVisible = false;
         this._isReplaceVisible = false;
         this._ignoreChangeEvent = false;
+        this._accessibilityHelpHintAnnounced = false;
         this._updateHistoryDelayer = new Delayer(500);
         this._register(toDisposable(() => this._updateHistoryDelayer.cancel()));
         this._register(this._state.onFindReplaceStateChange((e) => this._onStateChanged(e)));
@@ -115,14 +121,14 @@ class FindWidget extends Widget {
         this._tryUpdateWidgetWidth();
         this._findInput.inputBox.layout();
         this._register(this._codeEditor.onDidChangeConfiguration((e) => {
-            if (e.hasChanged(104 /* EditorOption.readOnly */)) {
-                if (this._codeEditor.getOption(104 /* EditorOption.readOnly */)) {
+            if (e.hasChanged(106 /* EditorOption.readOnly */)) {
+                if (this._codeEditor.getOption(106 /* EditorOption.readOnly */)) {
                     // Hide replace part if editor becomes read only
                     this._state.change({ isReplaceRevealed: false }, false);
                 }
                 this._updateButtons();
             }
-            if (e.hasChanged(165 /* EditorOption.layoutInfo */)) {
+            if (e.hasChanged(169 /* EditorOption.layoutInfo */)) {
                 this._tryUpdateWidgetWidth();
             }
             if (e.hasChanged(2 /* EditorOption.accessibilitySupport */)) {
@@ -160,6 +166,7 @@ class FindWidget extends Widget {
         this._findFocusTracker = this._register(trackFocus(this._findInput.inputBox.inputElement));
         this._register(this._findFocusTracker.onDidFocus(() => {
             this._findInputFocused.set(true);
+            this._lastFocusedInputWasReplace = false;
             this._updateSearchScope();
         }));
         this._register(this._findFocusTracker.onDidBlur(() => {
@@ -169,10 +176,26 @@ class FindWidget extends Widget {
         this._replaceFocusTracker = this._register(trackFocus(this._replaceInput.inputBox.inputElement));
         this._register(this._replaceFocusTracker.onDidFocus(() => {
             this._replaceInputFocused.set(true);
+            this._lastFocusedInputWasReplace = true;
             this._updateSearchScope();
         }));
         this._register(this._replaceFocusTracker.onDidBlur(() => {
             this._replaceInputFocused.set(false);
+        }));
+        // Track focus on the entire Find widget for accessibility help
+        this._findWidgetFocused = CONTEXT_FIND_WIDGET_FOCUSED.bindTo(contextKeyService);
+        this._widgetFocusTracker = this._register(trackFocus(this._domNode));
+        this._register(this._widgetFocusTracker.onDidFocus(() => {
+            this._findWidgetFocused.set(true);
+        }));
+        this._register(this._widgetFocusTracker.onDidBlur(() => {
+            this._findWidgetFocused.set(false);
+        }));
+        // Track which element was last focused within the widget using focusin (which bubbles)
+        this._register(addDisposableListener(this._domNode, 'focusin', (e) => {
+            if (isHTMLElement(e.target)) {
+                this._lastFocusedElement = e.target;
+            }
         }));
         this._codeEditor.addOverlayWidget(this);
         if (this._codeEditor.getOption(50 /* EditorOption.find */).addExtraSpaceOnTop) {
@@ -235,7 +258,7 @@ class FindWidget extends Widget {
         }
         if (e.isReplaceRevealed) {
             if (this._state.isReplaceRevealed) {
-                if (!this._codeEditor.getOption(104 /* EditorOption.readOnly */) && !this._isReplaceVisible) {
+                if (!this._codeEditor.getOption(106 /* EditorOption.readOnly */) && !this._isReplaceVisible) {
                     this._isReplaceVisible = true;
                     this._replaceInput.width = getTotalWidth(this._findInput.domNode);
                     this._updateButtons();
@@ -333,21 +356,27 @@ class FindWidget extends Widget {
     }
     // ----- actions
     _getAriaLabel(label, currentMatch, searchString) {
+        let result;
         if (label === NLS_NO_RESULTS) {
-            return searchString === ''
-                ? localize(978, "{0} found", label)
-                : localize(979, "{0} found for '{1}'", label, searchString);
+            result = searchString === ''
+                ? localize(1040, "{0} found", label)
+                : localize(1041, "{0} found for '{1}'", label, searchString);
         }
-        if (currentMatch) {
-            const ariaLabel = localize(980, "{0} found for '{1}', at {2}", label, searchString, currentMatch.startLineNumber + ':' + currentMatch.startColumn);
+        else if (currentMatch) {
+            const ariaLabel = localize(1042, "{0} found for '{1}', at {2}", label, searchString, currentMatch.startLineNumber + ':' + currentMatch.startColumn);
             const model = this._codeEditor.getModel();
             if (model && (currentMatch.startLineNumber <= model.getLineCount()) && (currentMatch.startLineNumber >= 1)) {
                 const lineContent = model.getLineContent(currentMatch.startLineNumber);
-                return `${lineContent}, ${ariaLabel}`;
+                result = `${lineContent}, ${ariaLabel}`;
             }
-            return ariaLabel;
+            else {
+                result = ariaLabel;
+            }
         }
-        return localize(981, "{0} found for '{1}'", label, searchString);
+        else {
+            result = localize(1043, "{0} found for '{1}'", label, searchString);
+        }
+        return result;
     }
     /**
      * If 'selection find' is ON we should not disable the button (its function is to cancel 'selection find').
@@ -377,7 +406,7 @@ class FindWidget extends Widget {
         this._replaceAllBtn.setEnabled(this._isVisible && this._isReplaceVisible && findInputIsNonEmpty);
         this._domNode.classList.toggle('replaceToggled', this._isReplaceVisible);
         this._toggleReplaceBtn.setExpanded(this._isReplaceVisible);
-        const canReplace = !this._codeEditor.getOption(104 /* EditorOption.readOnly */);
+        const canReplace = !this._codeEditor.getOption(106 /* EditorOption.readOnly */);
         this._toggleReplaceBtn.setEnabled(this._isVisible && canReplace);
     }
     _reveal() {
@@ -406,6 +435,7 @@ class FindWidget extends Widget {
             this._revealTimeouts.push(setTimeout(() => {
                 this._domNode.classList.add('visible');
                 this._domNode.setAttribute('aria-hidden', 'false');
+                this._updateFindInputAriaLabel();
             }, 0));
             // validate query again as it's being dismissed when we hide the find widget.
             this._revealTimeouts.push(setTimeout(() => {
@@ -446,6 +476,7 @@ class FindWidget extends Widget {
         this._revealTimeouts = [];
         if (this._isVisible) {
             this._isVisible = false;
+            this._accessibilityHelpHintAnnounced = false;
             this._updateButtons();
             this._domNode.classList.remove('visible');
             this._domNode.setAttribute('aria-hidden', 'true');
@@ -507,7 +538,7 @@ class FindWidget extends Widget {
             else {
                 let scrollAdjustment = this._getHeight();
                 // if the editor has top padding, factor that into the zone height
-                scrollAdjustment -= this._codeEditor.getOption(96 /* EditorOption.padding */).top;
+                scrollAdjustment -= this._codeEditor.getOption(98 /* EditorOption.padding */).top;
                 if (scrollAdjustment <= 0) {
                     return;
                 }
@@ -685,11 +716,11 @@ class FindWidget extends Widget {
             return;
         }
         if (e.equals(16 /* KeyCode.UpArrow */)) {
-            // eslint-disable-next-line no-restricted-syntax
+            // eslint-disable-next-line eslint-js/no-restricted-syntax
             return stopPropagationForMultiLineUpwards(e, this._findInput.getValue(), this._findInput.domNode.querySelector('textarea'));
         }
         if (e.equals(18 /* KeyCode.DownArrow */)) {
-            // eslint-disable-next-line no-restricted-syntax
+            // eslint-disable-next-line eslint-js/no-restricted-syntax
             return stopPropagationForMultiLineDownwards(e, this._findInput.getValue(), this._findInput.domNode.querySelector('textarea'));
         }
     }
@@ -721,11 +752,11 @@ class FindWidget extends Widget {
             return;
         }
         if (e.equals(16 /* KeyCode.UpArrow */)) {
-            // eslint-disable-next-line no-restricted-syntax
+            // eslint-disable-next-line eslint-js/no-restricted-syntax
             return stopPropagationForMultiLineUpwards(e, this._replaceInput.inputBox.value, this._replaceInput.inputBox.element.querySelector('textarea'));
         }
         if (e.equals(18 /* KeyCode.DownArrow */)) {
-            // eslint-disable-next-line no-restricted-syntax
+            // eslint-disable-next-line eslint-js/no-restricted-syntax
             return stopPropagationForMultiLineDownwards(e, this._replaceInput.inputBox.value, this._replaceInput.inputBox.element.querySelector('textarea'));
         }
     }
@@ -735,11 +766,7 @@ class FindWidget extends Widget {
     }
     // ----- initialization
     _keybindingLabelFor(actionId) {
-        const kb = this._keybindingService.lookupKeybinding(actionId);
-        if (!kb) {
-            return '';
-        }
-        return ` (${kb.getLabel()})`;
+        return this._keybindingService.appendKeybinding('', actionId);
     }
     _buildDomNode() {
         const flexibleHeight = true;
@@ -1061,6 +1088,30 @@ class FindWidget extends Widget {
     updateAccessibilitySupport() {
         const value = this._codeEditor.getOption(2 /* EditorOption.accessibilitySupport */);
         this._findInput.setFocusInputOnOptionClick(value !== 2 /* AccessibilitySupport.Enabled */);
+        this._updateFindInputAriaLabel();
+    }
+    _updateFindInputAriaLabel() {
+        let findLabel = NLS_FIND_INPUT_LABEL;
+        let replaceLabel = NLS_REPLACE_INPUT_LABEL;
+        if (!this._accessibilityHelpHintAnnounced && this._configurationService.getValue('accessibility.verbosity.find') && this._accessibilityService.isScreenReaderOptimized()) {
+            const accessibilityHelpKeybinding = this._keybindingService.lookupKeybinding('editor.action.accessibilityHelp')?.getAriaLabel();
+            if (accessibilityHelpKeybinding) {
+                const hint = localize(1044, "Press {0} for accessibility help", accessibilityHelpKeybinding);
+                findLabel = localize(1045, "{0}, {1}", findLabel, hint);
+                replaceLabel = localize(1046, "{0}, {1}", replaceLabel, hint);
+            }
+            this._accessibilityHelpHintAnnounced = true;
+            // Schedule reset to plain labels after initial announcement
+            this._labelResetTimeout?.dispose();
+            this._labelResetTimeout = disposableTimeout(() => {
+                if (this._isVisible) {
+                    this._findInput.inputBox.setAriaLabel(NLS_FIND_INPUT_LABEL);
+                    this._replaceInput.inputBox.setAriaLabel(NLS_REPLACE_INPUT_LABEL);
+                }
+            }, 1000);
+        }
+        this._findInput.inputBox.setAriaLabel(findLabel);
+        this._replaceInput.inputBox.setAriaLabel(replaceLabel);
     }
     getViewState() {
         let widgetViewZoneVisible = false;
@@ -1155,13 +1206,13 @@ registerThemingParticipant((theme, collector) => {
     if (hcBorder) {
         collector.addRule(`.monaco-editor .find-widget { border: 1px solid ${hcBorder}; }`);
     }
-    const findMatchForeground = theme.getColor(editorFindMatchForeground);
-    if (findMatchForeground) {
-        collector.addRule(`.monaco-editor .findMatchInline { color: ${findMatchForeground}; }`);
-    }
     const findMatchHighlightForeground = theme.getColor(editorFindMatchHighlightForeground);
     if (findMatchHighlightForeground) {
-        collector.addRule(`.monaco-editor .currentFindMatchInline { color: ${findMatchHighlightForeground}; }`);
+        collector.addRule(`.monaco-editor .findMatchInline { color: ${findMatchHighlightForeground}; }`);
+    }
+    const findMatchForeground = theme.getColor(editorFindMatchForeground);
+    if (findMatchForeground) {
+        collector.addRule(`.monaco-editor .currentFindMatchInline { color: ${findMatchForeground}; }`);
     }
 });
 

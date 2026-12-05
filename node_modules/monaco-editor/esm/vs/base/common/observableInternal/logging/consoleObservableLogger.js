@@ -1,6 +1,6 @@
 import { getClassName } from '../debugName.js';
 import '../debugLocation.js';
-import '../../arrays.js';
+import '../../equals.js';
 import '../../event.js';
 import '../../lifecycle.js';
 
@@ -28,7 +28,13 @@ function formatValue(value, availableLen) {
             if (Array.isArray(value)) {
                 return formatArray(value, availableLen);
             }
-            return formatObject(value, availableLen);
+            try {
+                return formatObject(value, availableLen);
+            }
+            catch {
+                // Some objects, such as cross-origin windows, throw when inspected.
+                return '[[Inaccessible Object]]';
+            }
         case 'symbol':
             return value.toString();
         case 'function':

@@ -10,7 +10,7 @@ import { Iterable } from '../../../base/common/iterator.js';
 import { DisposableStore } from '../../../base/common/lifecycle.js';
 import { localize } from '../../../nls.js';
 import { createActionViewItem, getActionBarActions } from './menuEntryActionViewItem.js';
-import { IMenuService, MenuItemAction, SubmenuItemAction } from '../common/actions.js';
+import { IMenuService, SubmenuItemAction, MenuItemAction } from '../common/actions.js';
 import { createConfigureKeybindingAction } from '../common/menuService.js';
 import { ICommandService } from '../../commands/common/commands.js';
 import { IContextKeyService } from '../../contextkey/common/contextkey.js';
@@ -62,8 +62,15 @@ let WorkbenchToolBar = class WorkbenchToolBar extends ToolBar {
         // telemetry logic
         const telemetrySource = _options?.telemetrySource;
         if (telemetrySource) {
-            this._store.add(this.actionBar.onDidRun(e => telemetryService.publicLog2('workbenchActionExecuted', { id: e.action.id, from: telemetrySource })));
+            this._store.add(this.actionBar.onWillRun(e => telemetryService.publicLog2('workbenchActionExecuted', { id: e.action.id, from: telemetrySource })));
         }
+    }
+    _isAlwaysShown(action) {
+        if (action instanceof SubmenuItemAction && action.item.isAlwaysShown) {
+            return true;
+        }
+        const id = action instanceof SubmenuItemAction ? action.item.submenu.id : action.id;
+        return !!this._options?.alwaysShownItems?.includes(id);
     }
     setActions(_primary, _secondary = [], menuIds) {
         this._sessionDisposables.clear();
@@ -72,11 +79,23 @@ let WorkbenchToolBar = class WorkbenchToolBar extends ToolBar {
         const toggleActions = [];
         let toggleActionsCheckedCount = 0;
         const extraSecondary = [];
-        let someAreHidden = false;
+        let someAreModified = false;
+        let someAreAlwaysShown = false;
         // unless disabled, move all hidden items to secondary group or ignore them
         if (this._options?.hiddenItemStrategy !== -1 /* HiddenItemStrategy.NoHide */) {
             for (let i = 0; i < primary.length; i++) {
                 const action = primary[i];
+                if (action instanceof Separator) {
+                    // Track group boundaries from `primary` so hidden items keep
+                    // their original groups in the overflow menu (relevant when
+                    // all menu groups are treated as primary).
+                    extraSecondary[i] = action;
+                    continue;
+                }
+                if (action && this._isAlwaysShown(action)) {
+                    someAreAlwaysShown = true;
+                    continue;
+                }
                 if (!(action instanceof MenuItemAction) && !(action instanceof SubmenuItemAction)) {
                     // console.warn(`Action ${action.id}/${action.label} is not a MenuItemAction`);
                     continue;
@@ -89,9 +108,11 @@ let WorkbenchToolBar = class WorkbenchToolBar extends ToolBar {
                 if (action.hideActions.toggle.checked) {
                     toggleActionsCheckedCount++;
                 }
+                if (action.hideActions.isModifiedFromDefault) {
+                    someAreModified = true;
+                }
                 // hidden items move into overflow or ignore
                 if (action.hideActions.isHidden) {
-                    someAreHidden = true;
                     primary[i] = undefined;
                     if (this._options?.hiddenItemStrategy !== 0 /* HiddenItemStrategy.Ignore */) {
                         extraSecondary[i] = action;
@@ -122,7 +143,7 @@ let WorkbenchToolBar = class WorkbenchToolBar extends ToolBar {
         // coalesce turns Array<IAction|undefined> into IAction[]
         coalesceInPlace(primary);
         coalesceInPlace(extraSecondary);
-        super.setActions(primary, Separator.join(extraSecondary, secondary));
+        super.setActions(Separator.clean(primary), Separator.join(Separator.clean(extraSecondary), secondary));
         // add context menu for toggle and configure keybinding actions
         if (toggleActions.length > 0 || primary.length > 0) {
             this._sessionDisposables.add(addDisposableListener(this.getElement(), 'contextmenu', e => {
@@ -146,8 +167,8 @@ let WorkbenchToolBar = class WorkbenchToolBar extends ToolBar {
                 // -- Hide Actions --
                 if (toggleActions.length > 0) {
                     let noHide = false;
-                    // last item cannot be hidden when using ignore strategy
-                    if (toggleActionsCheckedCount === 1 && this._options?.hiddenItemStrategy === 0 /* HiddenItemStrategy.Ignore */) {
+                    // last item cannot be hidden when using ignore strategy, unless items that cannot be hidden show
+                    if (toggleActionsCheckedCount === 1 && this._options?.hiddenItemStrategy === 0 /* HiddenItemStrategy.Ignore */ && !someAreAlwaysShown) {
                         noHide = true;
                         for (let i = 0; i < toggleActions.length; i++) {
                             if (toggleActions[i].checked) {
@@ -162,8 +183,9 @@ let WorkbenchToolBar = class WorkbenchToolBar extends ToolBar {
                             }
                         }
                     }
-                    // add "hide foo" actions
-                    if (!noHide && (action instanceof MenuItemAction || action instanceof SubmenuItemAction)) {
+                    // add "hide foo" actions; items that cannot be hidden list only the items that can be
+                    const alwaysShown = this._isAlwaysShown(action);
+                    if (!noHide && !alwaysShown && (action instanceof MenuItemAction || action instanceof SubmenuItemAction)) {
                         if (!action.hideActions) {
                             // no context menu for MenuItemAction instances that support no hiding
                             // those are fake actions and need to be cleaned up
@@ -171,25 +193,26 @@ let WorkbenchToolBar = class WorkbenchToolBar extends ToolBar {
                         }
                         primaryActions.push(action.hideActions.hide);
                     }
-                    else {
+                    else if (!alwaysShown) {
                         primaryActions.push(toAction({
                             id: 'label',
-                            label: localize(1649, "Hide"),
+                            label: localize(1738, "Hide"),
                             enabled: false,
                             run() { }
                         }));
                     }
                 }
-                const actions = Separator.join(primaryActions, toggleActions);
+                // a copy: join returns `toggleActions` itself when there are no primary actions, and the actions are added to
+                const actions = [...Separator.join(primaryActions, toggleActions)];
                 // add "Reset Menu" action
                 if (this._options?.resetMenu && !menuIds) {
                     menuIds = [this._options.resetMenu];
                 }
-                if (someAreHidden && menuIds) {
+                if (someAreModified && menuIds) {
                     actions.push(new Separator());
                     actions.push(toAction({
                         id: 'resetThisMenu',
-                        label: localize(1650, "Reset Menu"),
+                        label: localize(1739, "Reset Menu"),
                         run: () => this._menuService.resetHiddenStates(menuIds)
                     }));
                 }
@@ -241,23 +264,26 @@ let MenuWorkbenchToolBar = class MenuWorkbenchToolBar extends WorkbenchToolBar {
             }
         }, menuService, contextKeyService, contextMenuService, keybindingService, commandService, telemetryService);
         this._onDidChangeMenuItems = this._store.add(new Emitter());
+        this._container = container;
+        this._menuOptions = options?.menuOptions;
+        this._toolbarOptions = options?.toolbarOptions;
         // update logic
-        const menu = this._store.add(menuService.createMenu(menuId, contextKeyService, { emitEventsForSubmenuChanges: true, eventDebounceDelay: options?.eventDebounceDelay }));
-        const updateToolbar = () => {
-            const { primary, secondary } = getActionBarActions(menu.getActions(options?.menuOptions), options?.toolbarOptions?.primaryGroup, options?.toolbarOptions?.shouldInlineSubmenu, options?.toolbarOptions?.useSeparatorsInPrimaryActions);
-            container.classList.toggle('has-no-actions', primary.length === 0 && secondary.length === 0);
-            super.setActions(primary, secondary);
-        };
-        this._store.add(menu.onDidChange(() => {
-            updateToolbar();
+        this._menu = this._store.add(menuService.createMenu(menuId, contextKeyService, { emitEventsForSubmenuChanges: true, eventDebounceDelay: options?.eventDebounceDelay }));
+        this._store.add(this._menu.onDidChange(() => {
+            this._updateToolbar();
             this._onDidChangeMenuItems.fire(this);
         }));
         this._store.add(actionViewService.onDidChange(e => {
             if (e === menuId) {
-                updateToolbar();
+                this._updateToolbar();
             }
         }));
-        updateToolbar();
+        this._updateToolbar();
+    }
+    _updateToolbar() {
+        const { primary, secondary } = getActionBarActions(this._menu.getActions(this._menuOptions), this._toolbarOptions?.primaryGroup, this._toolbarOptions?.shouldInlineSubmenu, this._toolbarOptions?.useSeparatorsInPrimaryActions);
+        this._container.classList.toggle('has-no-actions', primary.length === 0 && secondary.length === 0);
+        super.setActions(primary, secondary);
     }
     /**
      * @deprecated The WorkbenchToolBar does not support this method because it works with menus.

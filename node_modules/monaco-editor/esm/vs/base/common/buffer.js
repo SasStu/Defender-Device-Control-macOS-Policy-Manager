@@ -31,7 +31,7 @@ class VSBuffer {
         }
         else {
             if (!textDecoder) {
-                textDecoder = new TextDecoder();
+                textDecoder = new TextDecoder(undefined, { ignoreBOM: true });
             }
             return textDecoder.decode(this.buffer);
         }
@@ -69,6 +69,10 @@ function writeUInt8(destination, value, offset) {
 }
 const hexChars = '0123456789abcdef';
 function encodeHex({ buffer }) {
+    const toHex = buffer.toHex;
+    if (typeof toHex === 'function') {
+        return toHex.call(buffer);
+    }
     let result = '';
     for (let i = 0; i < buffer.length; i++) {
         const byte = buffer[i];

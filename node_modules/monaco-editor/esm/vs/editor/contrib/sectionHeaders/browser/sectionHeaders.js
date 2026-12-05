@@ -26,18 +26,18 @@ let SectionHeaderDetector = class SectionHeaderDetector extends Disposable {
         this.languageConfigurationService = languageConfigurationService;
         this.editorWorkerService = editorWorkerService;
         this.decorations = this.editor.createDecorationsCollection();
-        this.options = this.createOptions(editor.getOption(81 /* EditorOption.minimap */));
+        this.options = this.createOptions(editor.getOption(82 /* EditorOption.minimap */));
         this.computePromise = null;
         this.currentOccurrences = {};
         this._register(editor.onDidChangeModel((e) => {
             this.currentOccurrences = {};
-            this.options = this.createOptions(editor.getOption(81 /* EditorOption.minimap */));
+            this.options = this.createOptions(editor.getOption(82 /* EditorOption.minimap */));
             this.stop();
             this.computeSectionHeaders.schedule(0);
         }));
         this._register(editor.onDidChangeModelLanguage((e) => {
             this.currentOccurrences = {};
-            this.options = this.createOptions(editor.getOption(81 /* EditorOption.minimap */));
+            this.options = this.createOptions(editor.getOption(82 /* EditorOption.minimap */));
             this.stop();
             this.computeSectionHeaders.schedule(0);
         }));
@@ -45,16 +45,16 @@ let SectionHeaderDetector = class SectionHeaderDetector extends Disposable {
             const editorLanguageId = this.editor.getModel()?.getLanguageId();
             if (editorLanguageId && e.affects(editorLanguageId)) {
                 this.currentOccurrences = {};
-                this.options = this.createOptions(editor.getOption(81 /* EditorOption.minimap */));
+                this.options = this.createOptions(editor.getOption(82 /* EditorOption.minimap */));
                 this.stop();
                 this.computeSectionHeaders.schedule(0);
             }
         }));
         this._register(editor.onDidChangeConfiguration(e => {
-            if (this.options && !e.hasChanged(81 /* EditorOption.minimap */)) {
+            if (this.options && !e.hasChanged(82 /* EditorOption.minimap */)) {
                 return;
             }
-            this.options = this.createOptions(editor.getOption(81 /* EditorOption.minimap */));
+            this.options = this.createOptions(editor.getOption(82 /* EditorOption.minimap */));
             // Remove any links (for the getting disabled case)
             this.updateDecorations([]);
             // Stop any computation (for the getting disabled case)
@@ -91,6 +91,8 @@ let SectionHeaderDetector = class SectionHeaderDetector extends Disposable {
         return {
             foldingRules,
             markSectionHeaderRegex: minimap.markSectionHeaderRegex,
+            blockCommentStartToken: commentsConfiguration?.blockCommentStartToken,
+            blockCommentEndToken: commentsConfiguration?.blockCommentEndToken,
             findMarkSectionHeaders: minimap.showMarkSectionHeaders,
             findRegionSectionHeaders: minimap.showRegionSectionHeaders,
         };
@@ -126,8 +128,9 @@ let SectionHeaderDetector = class SectionHeaderDetector extends Disposable {
                 const tokens = model.tokenization.getLineTokens(validRange.startLineNumber);
                 const idx = tokens.findTokenIndexAtOffset(validRange.startColumn - 1);
                 const tokenType = tokens.getStandardTokenType(idx);
-                const languageId = tokens.getLanguageId(idx);
-                return (languageId === model.getLanguageId() && tokenType === 1 /* StandardTokenType.Comment */);
+                const languageIdAtPosition = model.getLanguageIdAtPosition(validRange.startLineNumber, validRange.startColumn);
+                const tokenLanguageId = tokens.getLanguageId(idx);
+                return (tokenLanguageId === languageIdAtPosition && tokenType === 1 /* StandardTokenType.Comment */);
             });
         }
         const oldDecorations = Object.values(this.currentOccurrences).map(occurrence => occurrence.decorationId);

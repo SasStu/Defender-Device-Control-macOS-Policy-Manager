@@ -1,9 +1,7 @@
-import { ArrayQueue } from '../../../base/common/arrays.js';
 import { Position } from '../core/position.js';
 import { Range } from '../core/range.js';
 import { IndentGuide, IndentGuideHorizontalLine } from '../textModelGuides.js';
 import { ModelDecorationOptions } from '../model/textModel.js';
-import { LineInjectedText } from '../textModelEvents.js';
 import { ViewLinesDeletedEvent, ViewLinesInsertedEvent, ViewLinesChangedEvent } from '../viewEvents.js';
 import { createModelLineProjection } from './modelLineProjection.js';
 import { ConstantTimePrefixSumComputer } from '../model/prefixSumComputer.js';
@@ -15,7 +13,7 @@ import { IdentityCoordinatesConverter } from '../coordinatesConverter.js';
  *  Licensed under the MIT License. See License.txt in the project root for license information.
  *--------------------------------------------------------------------------------------------*/
 class ViewModelLinesFromProjectedModel {
-    constructor(editorId, model, domLineBreaksComputerFactory, monospaceLineBreaksComputerFactory, fontInfo, tabSize, wrappingStrategy, wrappingColumn, wrappingIndent, wordBreak, wrapOnEscapedLineFeeds) {
+    constructor(editorId, model, domLineBreaksComputerFactory, monospaceLineBreaksComputerFactory, fontInfo, tabSize, wrappingStrategy, wrappingColumn, wrappingIndent, wordBreak, wrapOnEscapedLineFeeds, useTwoCellFullwidthCharacters) {
         this._editorId = editorId;
         this.model = model;
         this._validModelVersionId = -1;
@@ -28,6 +26,7 @@ class ViewModelLinesFromProjectedModel {
         this.wrappingIndent = wrappingIndent;
         this.wordBreak = wordBreak;
         this.wrapOnEscapedLineFeeds = wrapOnEscapedLineFeeds;
+        this.useTwoCellFullwidthCharacters = useTwoCellFullwidthCharacters;
         this._constructLines(/*resetHiddenAreas*/ true, null);
     }
     dispose() {
@@ -42,13 +41,10 @@ class ViewModelLinesFromProjectedModel {
             this.hiddenAreasDecorationIds = this.model.deltaDecorations(this.hiddenAreasDecorationIds, []);
         }
         const linesContent = this.model.getLinesContent();
-        const injectedTextDecorations = this.model.getInjectedTextDecorations(this._editorId);
         const lineCount = linesContent.length;
         const lineBreaksComputer = this.createLineBreaksComputer();
-        const injectedTextQueue = new ArrayQueue(LineInjectedText.fromDecorations(injectedTextDecorations));
         for (let i = 0; i < lineCount; i++) {
-            const lineInjectedText = injectedTextQueue.takeWhile(t => t.lineNumber === i + 1);
-            lineBreaksComputer.addRequest(linesContent[i], lineInjectedText, previousLineBreaks ? previousLineBreaks[i] : null);
+            lineBreaksComputer.addRequest(i + 1, previousLineBreaks ? previousLineBreaks[i] : null);
         }
         const linesBreaks = lineBreaksComputer.finalize();
         const values = [];
@@ -71,6 +67,7 @@ class ViewModelLinesFromProjectedModel {
         }
         this._validModelVersionId = this.model.getVersionId();
         this.projectedModelLineLineCounts = new ConstantTimePrefixSumComputer(values);
+        this._ensureAtLeastOneVisibleLine();
     }
     getHiddenAreas() {
         return this.hiddenAreasDecorationIds.map((decId) => this.model.getDecorationRange(decId));
@@ -160,21 +157,23 @@ class ViewModelLinesFromProjectedModel {
         this._constructLines(/*resetHiddenAreas*/ false, null);
         return true;
     }
-    setWrappingSettings(fontInfo, wrappingStrategy, wrappingColumn, wrappingIndent, wordBreak) {
+    setWrappingSettings(fontInfo, wrappingStrategy, wrappingColumn, wrappingIndent, wordBreak, useTwoCellFullwidthCharacters) {
         const equalFontInfo = this.fontInfo.equals(fontInfo);
         const equalWrappingStrategy = (this.wrappingStrategy === wrappingStrategy);
         const equalWrappingColumn = (this.wrappingColumn === wrappingColumn);
         const equalWrappingIndent = (this.wrappingIndent === wrappingIndent);
         const equalWordBreak = (this.wordBreak === wordBreak);
-        if (equalFontInfo && equalWrappingStrategy && equalWrappingColumn && equalWrappingIndent && equalWordBreak) {
+        const equalUseTwoCellFullwidthCharacters = (this.useTwoCellFullwidthCharacters === useTwoCellFullwidthCharacters);
+        if (equalFontInfo && equalWrappingStrategy && equalWrappingColumn && equalWrappingIndent && equalWordBreak && equalUseTwoCellFullwidthCharacters) {
             return false;
         }
-        const onlyWrappingColumnChanged = (equalFontInfo && equalWrappingStrategy && !equalWrappingColumn && equalWrappingIndent && equalWordBreak);
+        const onlyWrappingColumnChanged = (equalFontInfo && equalWrappingStrategy && !equalWrappingColumn && equalWrappingIndent && equalWordBreak && equalUseTwoCellFullwidthCharacters);
         this.fontInfo = fontInfo;
         this.wrappingStrategy = wrappingStrategy;
         this.wrappingColumn = wrappingColumn;
         this.wrappingIndent = wrappingIndent;
         this.wordBreak = wordBreak;
+        this.useTwoCellFullwidthCharacters = useTwoCellFullwidthCharacters;
         let previousLineBreaks = null;
         if (onlyWrappingColumnChanged) {
             previousLineBreaks = [];
@@ -185,11 +184,19 @@ class ViewModelLinesFromProjectedModel {
         this._constructLines(/*resetHiddenAreas*/ false, previousLineBreaks);
         return true;
     }
-    createLineBreaksComputer() {
+    createLineBreaksComputer(_context) {
         const lineBreaksComputerFactory = (this.wrappingStrategy === 'advanced'
             ? this._domLineBreaksComputerFactory
             : this._monospaceLineBreaksComputerFactory);
-        return lineBreaksComputerFactory.createLineBreaksComputer(this.fontInfo, this.tabSize, this.wrappingColumn, this.wrappingIndent, this.wordBreak, this.wrapOnEscapedLineFeeds);
+        const context = _context ?? {
+            getLineContent: (lineNumber) => {
+                return this.model.getLineContent(lineNumber);
+            },
+            getLineInjectedText: (lineNumber) => {
+                return this.model.getLineInjectedText(lineNumber, this._editorId);
+            }
+        };
+        return lineBreaksComputerFactory.createLineBreaksComputer(context, this.fontInfo, this.tabSize, this.wrappingColumn, this.wrappingIndent, this.wordBreak, this.wrapOnEscapedLineFeeds, this.useTwoCellFullwidthCharacters);
     }
     onModelFlushed() {
         this._constructLines(/*resetHiddenAreas*/ true, null);
@@ -278,9 +285,12 @@ class ViewModelLinesFromProjectedModel {
     }
     acceptVersionId(versionId) {
         this._validModelVersionId = versionId;
-        if (this.modelLineProjections.length === 1 && !this.modelLineProjections[0].isVisible()) {
-            // At least one line must be visible => reset hidden areas
-            this.setHiddenAreas([]);
+        this._ensureAtLeastOneVisibleLine();
+    }
+    _ensureAtLeastOneVisibleLine() {
+        if (this.getViewLineCount() === 0 && this.modelLineProjections.length > 0) {
+            this.modelLineProjections[0] = this.modelLineProjections[0].setVisible(true);
+            this.projectedModelLineLineCounts.setValue(0, this.modelLineProjections[0].getViewLineCount());
         }
     }
     getViewLineCount() {
@@ -521,9 +531,14 @@ class ViewModelLinesFromProjectedModel {
         const info = this.getViewLineInfo(viewLineNumber);
         return this.modelLineProjections[info.modelLineNumber - 1].getViewLineMaxColumn(this.model, info.modelLineNumber, info.modelLineWrappedLineIdx);
     }
+    getViewLineContinuesWithWrappedLine(viewLineNumber) {
+        const info = this.getViewLineInfo(viewLineNumber);
+        return this.modelLineProjections[info.modelLineNumber - 1].getViewLineContinuesWithWrappedLine(info.modelLineWrappedLineIdx);
+    }
     getViewLineData(viewLineNumber) {
         const info = this.getViewLineInfo(viewLineNumber);
-        return this.modelLineProjections[info.modelLineNumber - 1].getViewLineData(this.model, info.modelLineNumber, info.modelLineWrappedLineIdx);
+        const baseViewLineNumber = this.projectedModelLineLineCounts.getPrefixSum(info.modelLineNumber - 1) + 1;
+        return this.modelLineProjections[info.modelLineNumber - 1].getViewLineData(this.model, info.modelLineNumber, info.modelLineWrappedLineIdx, baseViewLineNumber);
     }
     getViewLinesData(viewStartLineNumber, viewEndLineNumber, needed) {
         viewStartLineNumber = this._toValidViewLineNumber(viewStartLineNumber);
@@ -545,7 +560,8 @@ class ViewModelLinesFromProjectedModel {
                 lastLine = true;
                 remainingViewLineCount = viewEndLineNumber - viewLineNumber + 1;
             }
-            line.getViewLinesData(this.model, modelLineIndex + 1, fromViewLineIndex, remainingViewLineCount, viewLineNumber - viewStartLineNumber, needed, result);
+            const baseViewLineNumber = this.projectedModelLineLineCounts.getPrefixSum(modelLineIndex) + 1;
+            line.getViewLinesData(this.model, modelLineIndex + 1, fromViewLineIndex, remainingViewLineCount, baseViewLineNumber, viewLineNumber - viewStartLineNumber, needed, result);
             viewLineNumber += remainingViewLineCount;
             if (lastLine) {
                 break;
@@ -850,7 +866,7 @@ class ViewModelLinesFromModelAsIs {
     createLineBreaksComputer() {
         const result = [];
         return {
-            addRequest: (lineText, injectedText, previousLineBreakData) => {
+            addRequest: (lineNumber, previousLineBreakData) => {
                 result.push(null);
             },
             finalize: () => {
@@ -903,6 +919,9 @@ class ViewModelLinesFromModelAsIs {
     }
     getViewLineMaxColumn(viewLineNumber) {
         return this.model.getLineMaxColumn(viewLineNumber);
+    }
+    getViewLineContinuesWithWrappedLine(_viewLineNumber) {
+        return false;
     }
     getViewLineData(viewLineNumber) {
         const lineTokens = this.model.tokenization.getLineTokens(viewLineNumber);

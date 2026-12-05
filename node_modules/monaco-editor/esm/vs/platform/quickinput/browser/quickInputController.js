@@ -1,21 +1,24 @@
-import { onDidRegisterWindow, onWillUnregisterWindow, getWindow, EventType, addDisposableListener, append, $ as $$1, trackFocus, isAncestor, isHTMLElement, reset, isAncestorOfActiveElement, addDisposableGenericMouseUpListener, addDisposableGenericMouseDownListener, addDisposableGenericMouseMoveListener, getActiveWindow } from '../../../base/browser/dom.js';
+import { onDidRegisterWindow, getWindows, onWillUnregisterWindow, getWindow, EventType, addDisposableListener, append, $ as $$1, trackFocus, isAncestor, isHTMLElement, reset, DisposableResizeObserver, scheduleAtNextAnimationFrame, getShadowRoot, hasParentWithClass, getActiveWindow, addDisposableGenericMouseUpListener, addDisposableGenericMouseDownListener, addDisposableGenericMouseMoveListener } from '../../../base/browser/dom.js';
 import { createStyleSheet } from '../../../base/browser/domStylesheets.js';
-import { ActionBar } from '../../../base/browser/ui/actionbar/actionbar.js';
+import { ToolBar } from '../../../base/browser/ui/toolbar/toolbar.js';
 import { Button } from '../../../base/browser/ui/button/button.js';
 import { CountBadge } from '../../../base/browser/ui/countBadge/countBadge.js';
 import { ProgressBar } from '../../../base/browser/ui/progressbar/progressbar.js';
+import { disposableTimeout } from '../../../base/common/async.js';
 import { CancellationToken } from '../../../base/common/cancellation.js';
 import { Emitter, Event } from '../../../base/common/event.js';
-import { Disposable, dispose } from '../../../base/common/lifecycle.js';
+import { Disposable, MutableDisposable, toDisposable, dispose, DisposableStore } from '../../../base/common/lifecycle.js';
 import Severity from '../../../base/common/severity.js';
 import { isString } from '../../../base/common/types.js';
+import { isModifierKey } from '../../../base/common/keyCodes.js';
 import { localize } from '../../../nls.js';
 import { QuickInputHideReason } from '../common/quickInput.js';
 import { QuickInputBox } from './quickInputBox.js';
-import { InQuickInputContextKey, QuickInputTypeContextKey, EndOfQuickInputBoxContextKey, QuickPick, InputBox, backButton, QuickInputAlignmentContextKey } from './quickInput.js';
+import { InQuickInputContextKey, QuickInputTypeContextKey, EndOfQuickInputBoxContextKey, QuickPick, InputBox, backButton, QuickWidget, QuickInputAlignmentContextKey } from './quickInput.js';
 import { ILayoutService } from '../../layout/browser/layoutService.js';
 import { mainWindow } from '../../../base/browser/window.js';
 import { IInstantiationService } from '../../instantiation/common/instantiation.js';
+import { IContextMenuService } from '../../contextview/browser/contextView.js';
 import { QuickInputList } from './quickInputList.js';
 import { IContextKeyService } from '../../contextkey/common/contextkey.js';
 import './quickInputActions.js';
@@ -26,11 +29,14 @@ import { IConfigurationService } from '../../configuration/common/configuration.
 import { setTimeout0, platform } from '../../../base/common/platform.js';
 import { getWindowControlsStyle } from '../../window/common/window.js';
 import { getZoomFactor } from '../../../base/browser/browser.js';
-import { TriStateCheckbox } from '../../../base/browser/ui/toggle/toggle.js';
+import { createToggleActionViewItemProvider, TriStateCheckbox } from '../../../base/browser/ui/toggle/toggle.js';
 import { defaultCheckboxStyles } from '../../theme/browser/defaultStyles.js';
 import { QuickInputTreeController } from './tree/quickInputTreeController.js';
-import { autorun } from '../../../base/common/observableInternal/reactions/autorun.js';
+import { QuickTree } from './tree/quickTree.js';
+import { layout2d } from '../../../base/common/layout.js';
+import { getAnchorRect } from '../../../base/browser/ui/contextview/contextview.js';
 import { observableValue } from '../../../base/common/observableInternal/observables/observableValue.js';
+import { autorun } from '../../../base/common/observableInternal/reactions/autorun.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -48,27 +54,39 @@ var __param = (undefined && undefined.__param) || function (paramIndex, decorato
 var QuickInputController_1;
 const $ = $$1;
 const VIEWSTATE_STORAGE_KEY = 'workbench.quickInput.viewState';
+const QUICK_INPUT_MOTION_CLOSING_CLASS = 'quick-input-widget-closing';
+const QUICK_INPUT_MOTION_SETTLED_CLASS = 'quick-input-widget-motion-settled';
+const QUICK_INPUT_MOTION_OPEN_ANIMATION = 'quick-input-widget-open';
+const QUICK_INPUT_OVERLAY_CLASS = 'quick-input-widget-overlay';
+const QUICK_INPUT_CLOSE_ANIMATION_DURATION = 150;
+const QUICK_INPUT_MOTION_ANCESTOR_CLASSES = ['modern-ui', 'monaco-enable-motion'];
 let QuickInputController = class QuickInputController extends Disposable {
     static { QuickInputController_1 = this; }
     static { this.MAX_WIDTH = 600; } // Max total width of quick input widget
     get currentQuickInput() { return this.controller ?? undefined; }
     get container() { return this._container; }
-    constructor(options, layoutService, instantiationService, contextKeyService, storageService) {
+    constructor(options, layoutService, instantiationService, contextKeyService, storageService, contextMenuService) {
         super();
         this.options = options;
         this.layoutService = layoutService;
         this.instantiationService = instantiationService;
         this.storageService = storageService;
+        this.contextMenuService = contextMenuService;
         this.enabled = true;
         this.onDidAcceptEmitter = this._register(new Emitter());
         this.onDidCustomEmitter = this._register(new Emitter());
         this.onDidTriggerButtonEmitter = this._register(new Emitter());
-        this.keyMods = { ctrlCmd: false, alt: false };
+        this.keyMods = { ctrlCmd: false, alt: false, shift: false };
         this.controller = null;
         this.onShowEmitter = this._register(new Emitter());
         this.onShow = this.onShowEmitter.event;
         this.onHideEmitter = this._register(new Emitter());
         this.onHide = this.onHideEmitter.event;
+        this.closeAnimation = this._register(new MutableDisposable());
+        this.anchorResizeObserver = this._register(new MutableDisposable());
+        this.anchorRects = new WeakMap();
+        this._alignment = observableValue(this, 'top');
+        this.alignment = this._alignment;
         this.inQuickInputContext = InQuickInputContextKey.bindTo(contextKeyService);
         this.quickInputTypeContext = QuickInputTypeContextKey.bindTo(contextKeyService);
         this.endOfQuickInputBoxContext = EndOfQuickInputBoxContextKey.bindTo(contextKeyService);
@@ -76,6 +94,13 @@ let QuickInputController = class QuickInputController extends Disposable {
         this._container = options.container;
         this.styles = options.styles;
         this._register(Event.runAndSubscribe(onDidRegisterWindow, ({ window, disposables }) => this.registerKeyModsListeners(window, disposables), { window: mainWindow, disposables: this._store }));
+        // It is created as it is first used: windows registered before then, such as an auxiliary window opened earlier, need
+        // their modifier keys tracked too, else accepting there never sees them (Alt+Enter to the side accepts as Enter).
+        for (const { window, disposables } of getWindows()) {
+            if (window !== mainWindow) {
+                this.registerKeyModsListeners(window, disposables);
+            }
+        }
         this._register(onWillUnregisterWindow(window => {
             if (this.ui && getWindow(this.ui.container) === window) {
                 // The window this quick input is contained in is about to
@@ -92,6 +117,7 @@ let QuickInputController = class QuickInputController extends Disposable {
         const listener = (e) => {
             this.keyMods.ctrlCmd = e.ctrlKey || e.metaKey;
             this.keyMods.alt = e.altKey;
+            this.keyMods.shift = e.shiftKey;
         };
         for (const event of [EventType.KEY_DOWN, EventType.KEY_UP, EventType.MOUSE_DOWN]) {
             disposables.add(addDisposableListener(window, event, listener, true));
@@ -110,17 +136,35 @@ let QuickInputController = class QuickInputController extends Disposable {
             return this.ui;
         }
         const container = append(this._container, $('.quick-input-widget.show-file-icons'));
+        this._register(toDisposable(() => container.remove()));
         container.tabIndex = -1;
         container.style.display = 'none';
+        this._register(addDisposableListener(container, 'animationend', (e) => {
+            if (e.target === container && e.animationName === QUICK_INPUT_MOTION_OPEN_ANIMATION) {
+                this.settleOpenAnimation(container);
+            }
+        }));
         const styleSheet = createStyleSheet(container);
         const titleBar = append(container, $('.quick-input-titlebar'));
-        const leftActionBar = this._register(new ActionBar(titleBar, { hoverDelegate: this.options.hoverDelegate }));
-        leftActionBar.domNode.classList.add('quick-input-left-action-bar');
+        const leftActionBar = this._register(new ToolBar(titleBar, this.contextMenuService, {
+            hoverDelegate: this.options.hoverDelegate,
+            actionViewItemProvider: createToggleActionViewItemProvider(this.styles.toggle),
+            icon: true,
+            label: false,
+            renderDropdownAsPopover: true
+        }));
+        leftActionBar.getElement().classList.add('quick-input-left-action-bar');
         const title = append(titleBar, $('.quick-input-title'));
-        const rightActionBar = this._register(new ActionBar(titleBar, { hoverDelegate: this.options.hoverDelegate }));
-        rightActionBar.domNode.classList.add('quick-input-right-action-bar');
+        const rightActionBar = this._register(new ToolBar(titleBar, this.contextMenuService, {
+            hoverDelegate: this.options.hoverDelegate,
+            actionViewItemProvider: createToggleActionViewItemProvider(this.styles.toggle),
+            icon: true,
+            label: false,
+            renderDropdownAsPopover: true
+        }));
+        rightActionBar.getElement().classList.add('quick-input-right-action-bar');
         const headerContainer = append(container, $('.quick-input-header'));
-        const checkAll = this._register(new TriStateCheckbox(localize(1763, "Toggle all checkboxes"), false, { ...defaultCheckboxStyles, size: 15 }));
+        const checkAll = this._register(new TriStateCheckbox(localize(1871, "Toggle all checkboxes"), false, { ...defaultCheckboxStyles, size: 15 }));
         append(headerContainer, checkAll.domNode);
         this._register(checkAll.onChange(() => {
             const checked = checkAll.checked;
@@ -139,21 +183,27 @@ let QuickInputController = class QuickInputController extends Disposable {
         const visibleCountContainer = append(filterContainer, $('.quick-input-visible-count'));
         visibleCountContainer.setAttribute('aria-live', 'polite');
         visibleCountContainer.setAttribute('aria-atomic', 'true');
-        const visibleCount = this._register(new CountBadge(visibleCountContainer, { countFormat: localize(1764, "{0} Results") }, this.styles.countBadge));
+        const visibleCount = this._register(new CountBadge(visibleCountContainer, { countFormat: localize(1872, "{0} Results") }, this.styles.countBadge));
         const countContainer = append(filterContainer, $('.quick-input-count'));
         countContainer.setAttribute('aria-live', 'polite');
-        const count = this._register(new CountBadge(countContainer, { countFormat: localize(1765, "{0} Selected") }, this.styles.countBadge));
-        const inlineActionBar = this._register(new ActionBar(headerContainer, { hoverDelegate: this.options.hoverDelegate }));
-        inlineActionBar.domNode.classList.add('quick-input-inline-action-bar');
+        const count = this._register(new CountBadge(countContainer, { countFormat: localize(1873, "{0} Selected") }, this.styles.countBadge));
+        const inlineActionBar = this._register(new ToolBar(headerContainer, this.contextMenuService, {
+            hoverDelegate: this.options.hoverDelegate,
+            actionViewItemProvider: createToggleActionViewItemProvider(this.styles.toggle),
+            icon: true,
+            label: false,
+            renderDropdownAsPopover: true
+        }));
+        inlineActionBar.getElement().classList.add('quick-input-inline-action-bar');
         const okContainer = append(headerContainer, $('.quick-input-action'));
         const ok = this._register(new Button(okContainer, this.styles.button));
-        ok.label = localize(1766, "OK");
+        ok.label = localize(1874, "OK");
         this._register(ok.onDidClick(e => {
             this.onDidAcceptEmitter.fire();
         }));
         const customButtonContainer = append(headerContainer, $('.quick-input-action'));
         const customButton = this._register(new Button(customButtonContainer, { ...this.styles.button, supportIcons: true }));
-        customButton.label = localize(1767, "Custom");
+        customButton.label = localize(1875, "Custom");
         this._register(customButton.onDidClick(e => {
             this.onDidCustomEmitter.fire();
         }));
@@ -165,11 +215,22 @@ let QuickInputController = class QuickInputController extends Disposable {
         const description1 = append(container, $('.quick-input-description'));
         // List
         const listId = this.idPrefix + 'list';
-        const list = this._register(this.instantiationService.createInstance(QuickInputList, container, this.options.hoverDelegate, this.options.linkOpenerDelegate, listId));
+        const list = this._register(this.instantiationService.createInstance(QuickInputList, container, this.options.hoverDelegate, this.options.linkOpenerDelegate, listId, this.styles));
+        // The item hover is positioned relative to the viewport, which requires that the
+        // widget is not a containing block for it when it is measured
+        this._register(list.onWillShowItemHover(() => this.settleOpenAnimation(container)));
         inputBox.setAttribute('aria-controls', listId);
         this._register(list.onDidChangeFocus(() => {
             if (inputBox.hasFocus()) {
-                inputBox.setAttribute('aria-activedescendant', list.getActiveDescendant() ?? '');
+                const activeDescendant = list.getActiveDescendant();
+                if (activeDescendant) {
+                    inputBox.setAttribute('aria-activedescendant', activeDescendant);
+                    inputBox.setListFocusMode(true);
+                }
+                else {
+                    inputBox.removeAttribute('aria-activedescendant');
+                    inputBox.setListFocusMode(false);
+                }
             }
         }));
         this._register(list.onChangedAllVisibleChecked(checked => {
@@ -199,10 +260,18 @@ let QuickInputController = class QuickInputController extends Disposable {
             }, 0);
         }));
         // Tree
-        const tree = this._register(this.instantiationService.createInstance(QuickInputTreeController, container, this.options.hoverDelegate));
+        const tree = this._register(this.instantiationService.createInstance(QuickInputTreeController, container, this.options.hoverDelegate, this.styles));
         this._register(tree.tree.onDidChangeFocus(() => {
             if (inputBox.hasFocus()) {
-                inputBox.setAttribute('aria-activedescendant', tree.getActiveDescendant() ?? '');
+                const activeDescendant = tree.getActiveDescendant();
+                if (activeDescendant) {
+                    inputBox.setAttribute('aria-activedescendant', activeDescendant);
+                    inputBox.setListFocusMode(true);
+                }
+                else {
+                    inputBox.removeAttribute('aria-activedescendant');
+                    inputBox.setListFocusMode(false);
+                }
             }
         }));
         this._register(tree.onLeave(() => {
@@ -246,16 +315,23 @@ let QuickInputController = class QuickInputController extends Disposable {
             this.endOfQuickInputBoxContext.set(false);
             this.previousFocusElement = undefined;
         }));
-        this._register(inputBox.onKeyDown(_ => {
+        this._register(inputBox.onKeyDown(e => {
             const value = this.getUI().inputBox.isSelectionAtEnd();
             if (this.endOfQuickInputBoxContext.get() !== value) {
                 this.endOfQuickInputBoxContext.set(value);
             }
-            // Allow screenreaders to read what's in the input
+            // Allow screen readers to read what's in the input
             // Note: this works for arrow keys and selection changes,
             // but not for deletions since that often triggers a
             // change in the list.
-            inputBox.removeAttribute('aria-activedescendant');
+            // Don't remove aria-activedescendant when only modifier keys are pressed
+            // to prevent screen reader re-announcements when users press Ctrl to silence speech.
+            // See: https://github.com/microsoft/vscode/issues/271032
+            if (!isModifierKey(e.keyCode)) {
+                inputBox.removeAttribute('aria-activedescendant');
+                // Reset ARIA popup mode to allow normal text editing with arrow keys
+                inputBox.setListFocusMode(false);
+            }
         }));
         this._register(addDisposableListener(container, EventType.FOCUS, (e) => {
             inputBox.setFocus();
@@ -264,7 +340,8 @@ let QuickInputController = class QuickInputController extends Disposable {
         this.dndController = this._register(this.instantiationService.createInstance(QuickInputDragAndDropController, this._container, container, [
             {
                 node: titleBar,
-                includeChildren: true
+                includeChildren: true,
+                excludeNodes: [leftActionBar.getElement(), rightActionBar.getElement()]
             },
             {
                 node: headerContainer,
@@ -293,6 +370,10 @@ let QuickInputController = class QuickInputController extends Disposable {
             if (dndViewState.done) {
                 this.saveViewState(this.viewState);
             }
+        }));
+        // Mirror DnD alignment into the stable observable
+        this._register(autorun(reader => {
+            this._alignment.set(this.dndController.alignment.read(reader), undefined);
         }));
         this.ui = {
             container,
@@ -435,6 +516,8 @@ let QuickInputController = class QuickInputController extends Disposable {
             input.quickNavigate = options.quickNavigate;
             input.hideInput = !!options.hideInput;
             input.contextKey = options.contextKey;
+            input.anchor = options.anchor;
+            input.anchorPosition = options.anchorPosition;
             input.busy = true;
             Promise.all([picks, options.activeItem])
                 .then(([items, _activeItem]) => {
@@ -524,6 +607,8 @@ let QuickInputController = class QuickInputController extends Disposable {
             input.placeholder = options.placeHolder;
             input.password = !!options.password;
             input.ignoreFocusOut = !!options.ignoreFocusLost;
+            input.anchor = options.anchor;
+            input.anchorPosition = options.anchorPosition;
             input.show();
         });
     }
@@ -536,19 +621,37 @@ let QuickInputController = class QuickInputController extends Disposable {
         return new InputBox(ui);
     }
     show(controller) {
+        this.completeCloseAnimation();
+        const anchorScope = this.quickInputAnchorScope;
+        if (controller.type === "quickPick" /* QuickInputType.QuickPick */ && controller.anchor === undefined && anchorScope && !anchorScope.consumed) {
+            anchorScope.consumed = true;
+            controller.anchor = anchorScope.anchor;
+            controller.anchorPosition = anchorScope.anchorPosition;
+        }
         const ui = this.getUI(true);
-        this.onShowEmitter.fire();
+        // Only a hidden widget plays the entrance animation when shown, a visible widget whose
+        // controller is replaced stays settled so the animation does not replay
+        if (ui.container.style.display === 'none') {
+            ui.container.classList.remove(QUICK_INPUT_MOTION_SETTLED_CLASS);
+        }
         const oldController = this.controller;
         this.controller = controller;
         oldController?.didHide();
+        // Anchored controllers always render in the window that owns their anchor element.
+        if (isHTMLElement(controller.anchor)) {
+            const anchorWindow = getWindow(controller.anchor);
+            if (getWindow(this._container) !== anchorWindow) {
+                this.reparentUI(this.layoutService.getContainer(anchorWindow));
+            }
+        }
         this.setEnabled(true);
-        ui.leftActionBar.clear();
+        ui.leftActionBar.setActions([]);
         ui.title.textContent = '';
         ui.description1.textContent = '';
         ui.description2.textContent = '';
         reset(ui.widget);
-        ui.rightActionBar.clear();
-        ui.inlineActionBar.clear();
+        ui.rightActionBar.setActions([]);
+        ui.inlineActionBar.setActions([]);
         ui.checkAll.checked = false;
         // ui.inputBox.value = ''; Avoid triggering an event.
         ui.inputBox.placeholder = '';
@@ -556,6 +659,7 @@ let QuickInputController = class QuickInputController extends Disposable {
         ui.inputBox.showDecoration(Severity.Ignore);
         ui.visibleCount.setCount(0);
         ui.count.setCount(0);
+        ui.countContainer.style.right = '4px';
         reset(ui.message);
         ui.progressBar.stop();
         ui.progressBar.getContainer().setAttribute('aria-hidden', 'true');
@@ -571,19 +675,62 @@ let QuickInputController = class QuickInputController extends Disposable {
         ui.tree.sortByLabel = true;
         ui.ignoreFocusOut = false;
         ui.inputBox.toggles = undefined;
+        ui.inputBox.actions = undefined;
+        ui.inputBox.setHeight(undefined);
         const backKeybindingLabel = this.options.backKeybindingLabel();
-        backButton.tooltip = backKeybindingLabel ? localize(1768, "Back ({0})", backKeybindingLabel) : localize(1769, "Back");
+        backButton.tooltip = backKeybindingLabel ? localize(1876, "Back ({0})", backKeybindingLabel) : localize(1877, "Back");
+        this.overlayLayoutCorrection = undefined;
+        ui.container.classList.toggle(QUICK_INPUT_OVERLAY_CLASS, controller.anchorPosition === 'overlay');
         ui.container.style.display = '';
         this.updateLayout();
+        this.observeAnchorResize(controller);
+        this.dndController?.setEnabled(!controller.anchor);
         this.dndController?.layoutContainer();
+        if (controller.anchor) {
+            // Anchored quick inputs are positioned near a specific element, not
+            // at the default top location, so report them as custom-positioned.
+            this._alignment.set('custom', undefined);
+        }
+        else {
+            // Re-sync from DnD in case a previous anchored input left us stale.
+            this._alignment.set(this.dndController?.alignment.get() ?? 'top', undefined);
+        }
+        this.onShowEmitter.fire();
         ui.inputBox.setFocus();
         this.quickInputTypeContext.set(controller.type);
     }
+    /** Keeps an element-anchored input aligned when the anchor, or a quick widget's content, is resized after the input is shown. */
+    observeAnchorResize(controller) {
+        this.anchorResizeObserver.clear();
+        if (!isHTMLElement(controller.anchor)) {
+            return;
+        }
+        const anchorWindow = getWindow(controller.anchor);
+        const store = new DisposableStore();
+        const observer = store.add(new DisposableResizeObserver('QuickInputController.anchor', () => {
+            this.overlayLayoutCorrection = undefined;
+            this.updateLayout();
+        }, anchorWindow));
+        store.add(observer.observe(controller.anchor));
+        if (controller instanceof QuickWidget && controller.widget) {
+            // Relayout on the next frame: constraining the widget can add a scrollbar that resizes the content again.
+            const scheduledLayout = store.add(new MutableDisposable());
+            const contentObserver = store.add(new DisposableResizeObserver('QuickInputController.widget', () => {
+                scheduledLayout.value ??= scheduleAtNextAnimationFrame(anchorWindow, () => {
+                    scheduledLayout.clear();
+                    this.updateLayout();
+                });
+            }, anchorWindow));
+            store.add(contentObserver.observe(controller.widget));
+        }
+        this.anchorResizeObserver.value = store;
+    }
     isVisible() {
-        return !!this.ui && this.ui.container.style.display !== 'none';
+        return !!this.controller;
     }
     setVisibilities(visibilities) {
         const ui = this.getUI();
+        ui.titleBar.style.display = visibilities.title ? '' : 'none';
         ui.title.style.display = visibilities.title ? '' : 'none';
         ui.description1.style.display = visibilities.description && (visibilities.inputBox || visibilities.checkAll) ? '' : 'none';
         ui.description2.style.display = visibilities.description && !(visibilities.inputBox || visibilities.checkAll) ? '' : 'none';
@@ -600,17 +747,24 @@ let QuickInputController = class QuickInputController extends Disposable {
         ui.tree.displayed = !!visibilities.tree;
         ui.container.classList.toggle('show-checkboxes', !!visibilities.checkBox);
         ui.container.classList.toggle('hidden-input', !visibilities.inputBox && !visibilities.description);
+        this.overlayLayoutCorrection = undefined;
         this.updateLayout(); // TODO
     }
     setEnabled(enabled) {
         if (enabled !== this.enabled) {
             this.enabled = enabled;
             const ui = this.getUI();
-            for (const item of ui.leftActionBar.viewItems) {
-                item.action.enabled = enabled;
+            for (let i = 0; i < ui.leftActionBar.getItemsLength(); i++) {
+                const action = ui.leftActionBar.getItemAction(i);
+                if (action) {
+                    action.enabled = enabled;
+                }
             }
-            for (const item of ui.rightActionBar.viewItems) {
-                item.action.enabled = enabled;
+            for (let i = 0; i < ui.rightActionBar.getItemsLength(); i++) {
+                const action = ui.rightActionBar.getItemAction(i);
+                if (action) {
+                    action.enabled = enabled;
+                }
             }
             if (enabled) {
                 ui.checkAll.enable();
@@ -629,12 +783,34 @@ let QuickInputController = class QuickInputController extends Disposable {
             return;
         }
         controller.willHide(reason);
+        this.anchorResizeObserver.clear();
         const container = this.ui?.container;
-        const focusChanged = container && !isAncestorOfActiveElement(container);
+        // The active element of the container's own root: not the deep active element,
+        // because focus inside a menu hosted in the container is in a nested shadow root
+        const focusChanged = container && !isAncestor((getShadowRoot(container) ?? container.ownerDocument).activeElement, container);
         this.controller = null;
         this.onHideEmitter.fire();
         if (container) {
-            container.style.display = 'none';
+            if (!container.classList.contains(QUICK_INPUT_OVERLAY_CLASS) && hasParentWithClass(container, QUICK_INPUT_MOTION_ANCESTOR_CLASSES)) {
+                container.inert = true;
+                container.classList.add(QUICK_INPUT_MOTION_CLOSING_CLASS);
+                const animationDisposables = new DisposableStore();
+                this.closeAnimation.value = animationDisposables;
+                // CSS can suppress motion independently of the workbench classes.
+                const [animation] = container.getAnimations();
+                if (animation) {
+                    for (const event of ['finish', 'cancel']) {
+                        animationDisposables.add(addDisposableListener(animation, event, () => this.completeCloseAnimation()));
+                    }
+                    animationDisposables.add(disposableTimeout(() => this.completeCloseAnimation(), QUICK_INPUT_CLOSE_ANIMATION_DURATION));
+                }
+                else {
+                    this.completeCloseAnimation();
+                }
+            }
+            else {
+                container.style.display = 'none';
+            }
         }
         if (!focusChanged) {
             let currentElement = this.previousFocusElement;
@@ -651,6 +827,40 @@ let QuickInputController = class QuickInputController extends Disposable {
         }
         controller.didHide(reason);
     }
+    completeCloseAnimation() {
+        if (!this.closeAnimation.value) {
+            return;
+        }
+        this.closeAnimation.clear();
+        const container = this.ui?.container;
+        if (container) {
+            container.inert = false;
+            container.classList.remove(QUICK_INPUT_MOTION_CLOSING_CLASS);
+            container.style.display = 'none';
+        }
+    }
+    /**
+     * Ends the entrance animation of the widget early (or marks it as ended), so that the widget
+     * no longer establishes a containing block for fixed-position descendants such as item hovers.
+     */
+    settleOpenAnimation(container) {
+        container.classList.add(QUICK_INPUT_MOTION_SETTLED_CLASS);
+    }
+    dispose() {
+        this.completeCloseAnimation();
+        super.dispose();
+    }
+    toggle() {
+        if (!this.isVisible()) {
+            return;
+        }
+        if (this.controller instanceof QuickPick && this.controller.canSelectMany) {
+            this.getUI().list.toggleCheckbox();
+        }
+        else if (this.controller instanceof QuickTree) {
+            this.getUI().tree.toggleCheckbox();
+        }
+    }
     toggleHover() {
         if (this.isVisible() && this.controller instanceof QuickPick) {
             this.getUI().list.toggleHover();
@@ -659,19 +869,141 @@ let QuickInputController = class QuickInputController extends Disposable {
     layout(dimension, titleBarOffset) {
         this.dimension = dimension;
         this.titleBarOffset = titleBarOffset;
+        this.overlayLayoutCorrection = undefined;
         this.updateLayout();
     }
     updateLayout() {
         if (this.ui && this.isVisible()) {
             const style = this.ui.container.style;
-            const width = Math.min(this.dimension.width * 0.62 /* golden cut */, QuickInputController_1.MAX_WIDTH);
+            let width = Math.min(this.dimension.width * 0.62 /* golden cut */, QuickInputController_1.MAX_WIDTH);
             style.width = width + 'px';
+            this.ui.widget.style.maxHeight = '';
+            this.ui.widget.style.overflowY = '';
+            let listHeight = this.dimension && this.dimension.height * 0.4;
+            let overlayAnchor;
             // Position
-            style.top = `${this.viewState?.top ? Math.round(this.dimension.height * this.viewState.top) : this.titleBarOffset}px`;
-            style.left = `${Math.round((this.dimension.width * (this.viewState?.left ?? 0.5 /* center */)) - (width / 2))}px`;
+            if (this.controller?.anchor) {
+                const target = this.controller.anchor;
+                const isElement = isHTMLElement(target);
+                const anchorWindow = isElement ? getWindow(target) : getActiveWindow();
+                const container = this.layoutService.getContainer(anchorWindow).getBoundingClientRect();
+                const verticalPadding = 6 + 26 + 16; // Accounts for input box and padding
+                let anchor = getAnchorRect(target);
+                if (isElement) {
+                    if (target.isConnected) {
+                        this.anchorRects.set(target, anchor);
+                    }
+                    else {
+                        // A virtualized row may replace the invoking control while its picker remains open.
+                        anchor = this.anchorRects.get(target) ?? anchor;
+                    }
+                }
+                let preferredAnchorPosition = 1 /* AnchorPosition.ABOVE */;
+                let listHeightRatio = 0.2;
+                let maxListHeight = 200;
+                // Custom widget content has no list, so it is placed by its rendered height rather than a list estimate.
+                let widgetChromeHeight;
+                if (this.controller.anchorPosition === 'overlay') {
+                    overlayAnchor = anchor;
+                    this.ui.inputBox.setHeight(anchor.height);
+                    width = anchor.width;
+                    listHeightRatio = 0.4;
+                    anchor = { ...anchor, height: 0 };
+                    maxListHeight = Math.min(400, container.bottom - anchor.top - verticalPadding);
+                    preferredAnchorPosition = 0 /* AnchorPosition.BELOW */;
+                }
+                else {
+                    width = 380;
+                    preferredAnchorPosition = this.controller.anchorPosition === 'below' ? 0 /* AnchorPosition.BELOW */ : 1 /* AnchorPosition.ABOVE */;
+                    if (this.controller.type === "quickWidget" /* QuickInputType.QuickWidget */) {
+                        style.width = `${width}px`;
+                        widgetChromeHeight = this.ui.container.offsetHeight - this.ui.widget.offsetHeight;
+                    }
+                }
+                listHeight = this.dimension ? Math.min(this.dimension.height * listHeightRatio, maxListHeight) : maxListHeight;
+                // Beware:
+                // We need to add some extra pixels to the height to account for the input and padding.
+                const anchorGap = this.controller.anchorPosition === 'overlay' ? 0 : 4;
+                let containerHeight = Math.floor(listHeight) + verticalPadding + anchorGap;
+                if (widgetChromeHeight !== undefined) {
+                    // Choose the side that fits the rendered content, else the roomier side, and scroll what cannot fit.
+                    const spaceAbove = Math.floor(anchor.top - container.top - anchorGap);
+                    const spaceBelow = Math.floor(container.bottom - anchor.top - anchor.height - anchorGap);
+                    const preferredSpace = preferredAnchorPosition === 1 /* AnchorPosition.ABOVE */ ? spaceAbove : spaceBelow;
+                    const otherSpace = preferredAnchorPosition === 1 /* AnchorPosition.ABOVE */ ? spaceBelow : spaceAbove;
+                    const naturalHeight = widgetChromeHeight + this.ui.widget.scrollHeight;
+                    if (naturalHeight > preferredSpace && (naturalHeight <= otherSpace || otherSpace > preferredSpace)) {
+                        preferredAnchorPosition = preferredAnchorPosition === 1 /* AnchorPosition.ABOVE */ ? 0 /* AnchorPosition.BELOW */ : 1 /* AnchorPosition.ABOVE */;
+                    }
+                    const space = Math.max(0, preferredAnchorPosition === 1 /* AnchorPosition.ABOVE */ ? spaceAbove : spaceBelow);
+                    if (naturalHeight > space) {
+                        this.ui.widget.style.maxHeight = `${Math.max(0, space - widgetChromeHeight)}px`;
+                        this.ui.widget.style.overflowY = 'auto';
+                    }
+                    containerHeight = Math.min(naturalHeight, space) + anchorGap;
+                }
+                const { top, left, right, bottom, anchorAlignment, anchorPosition } = layout2d(container, { width, height: containerHeight }, anchor, { anchorPosition: preferredAnchorPosition });
+                if (anchorAlignment === 1 /* AnchorAlignment.RIGHT */) {
+                    style.right = `${right}px`;
+                    style.left = 'initial';
+                }
+                else {
+                    style.left = `${left}px`;
+                    style.right = 'initial';
+                }
+                if (anchorPosition === 1 /* AnchorPosition.ABOVE */) {
+                    style.bottom = `${bottom + anchorGap}px`;
+                    style.top = 'initial';
+                }
+                else {
+                    style.top = `${top + anchorGap}px`;
+                    style.bottom = 'initial';
+                }
+                style.width = `${width}px`;
+                style.height = '';
+            }
+            else {
+                style.top = `${this.viewState?.top !== undefined ? Math.round(this.dimension.height * this.viewState.top) : this.titleBarOffset}px`;
+                style.left = `${Math.round((this.dimension.width * (this.viewState?.left ?? 0.5 /* center */)) - (width / 2))}px`;
+                style.right = '';
+                style.bottom = '';
+                style.height = '';
+            }
+            if (overlayAnchor) {
+                this.alignOverlayInput(overlayAnchor);
+            }
             this.ui.inputBox.layout();
-            this.ui.list.layout(this.dimension && this.dimension.height * 0.4);
-            this.ui.tree.layout(this.dimension && this.dimension.height * 0.4);
+            this.ui.list.layout(listHeight);
+            this.ui.tree.layout(listHeight);
+        }
+    }
+    alignOverlayInput(anchor) {
+        const style = this.ui.container.style;
+        let correction = this.overlayLayoutCorrection;
+        if (!correction || correction.anchor.left !== anchor.left || correction.anchor.top !== anchor.top || correction.anchor.width !== anchor.width || correction.anchor.height !== anchor.height) {
+            this.ui.inputBox.layout();
+            const input = this.ui.filterContainer.getBoundingClientRect();
+            correction = this.overlayLayoutCorrection = {
+                anchor,
+                left: anchor.left - input.left,
+                right: input.right - (anchor.left + anchor.width),
+                top: anchor.top - input.top,
+                bottom: input.bottom - (anchor.top + anchor.height),
+                width: anchor.width - input.width,
+            };
+        }
+        style.width = `${parseFloat(style.width) + correction.width}px`;
+        if (style.left !== 'initial') {
+            style.left = `${parseFloat(style.left) + correction.left}px`;
+        }
+        else {
+            style.right = `${parseFloat(style.right) + correction.right}px`;
+        }
+        if (style.top !== 'initial') {
+            style.top = `${parseFloat(style.top) + correction.top}px`;
+        }
+        else {
+            style.bottom = `${parseFloat(style.bottom) + correction.bottom}px`;
         }
     }
     applyStyles(styles) {
@@ -680,12 +1012,11 @@ let QuickInputController = class QuickInputController extends Disposable {
     }
     updateStyles() {
         if (this.ui) {
-            const { quickInputTitleBackground, quickInputBackground, quickInputForeground, widgetBorder, widgetShadow, } = this.styles.widget;
+            const { quickInputTitleBackground, quickInputBackground, quickInputForeground, widgetBorder, } = this.styles.widget;
             this.ui.titleBar.style.backgroundColor = quickInputTitleBackground ?? '';
             this.ui.container.style.backgroundColor = quickInputBackground ?? '';
             this.ui.container.style.color = quickInputForeground ?? '';
             this.ui.container.style.border = widgetBorder ? `1px solid ${widgetBorder}` : '';
-            this.ui.container.style.boxShadow = widgetShadow ? `0 0 8px 2px ${widgetShadow}` : '';
             this.ui.list.style(this.styles.list);
             this.ui.tree.tree.style(this.styles.list);
             const content = [];
@@ -755,7 +1086,8 @@ QuickInputController = QuickInputController_1 = __decorate([
     __param(1, ILayoutService),
     __param(2, IInstantiationService),
     __param(3, IContextKeyService),
-    __param(4, IStorageService)
+    __param(4, IStorageService),
+    __param(5, IContextMenuService)
 ], QuickInputController);
 let QuickInputDragAndDropController = class QuickInputDragAndDropController extends Disposable {
     constructor(_container, _quickInputContainer, _quickInputDragAreas, initialViewState, _layoutService, contextKeyService, configurationService) {
@@ -766,8 +1098,11 @@ let QuickInputDragAndDropController = class QuickInputDragAndDropController exte
         this._layoutService = _layoutService;
         this.configurationService = configurationService;
         this.dndViewState = observableValue(this, undefined);
+        this._enabled = true;
         this._snapThreshold = 20;
         this._snapLineHorizontalRatio = 0.25;
+        this._alignment = observableValue(this, 'top');
+        this.alignment = this._alignment;
         this._quickInputAlignmentContext = QuickInputAlignmentContextKey.bindTo(contextKeyService);
         const customWindowControls = getWindowControlsStyle(this.configurationService) === "custom" /* WindowControlsStyle.CUSTOM */;
         // Do not allow the widget to overflow or underflow window controls.
@@ -777,20 +1112,36 @@ let QuickInputDragAndDropController = class QuickInputDragAndDropController exte
         this._registerLayoutListener();
         this.registerMouseListeners();
         this.dndViewState.set({ ...initialViewState, done: true }, undefined);
+        // Initialize alignment from restored state. The exact snap alignment will
+        // be refined in layoutContainer() once pixel dimensions are available.
+        if (initialViewState?.top !== undefined && initialViewState?.left !== undefined) {
+            this._setAlignmentState(undefined);
+        }
     }
     reparentUI(container) {
         this._container = container;
     }
     layoutContainer(dimension = this._layoutService.activeContainerDimension) {
+        if (!this._enabled) {
+            return;
+        }
         const state = this.dndViewState.get();
         const dragAreaRect = this._quickInputContainer.getBoundingClientRect();
-        if (state?.top && state?.left) {
+        if (state?.top !== undefined && state?.left !== undefined) {
             const a = Math.round(state.left * 1e2) / 1e2;
             const b = dimension.width;
             const c = dragAreaRect.width;
             const d = a * b - c / 2;
             this._layout(state.top * dimension.height, d);
         }
+    }
+    setEnabled(enabled) {
+        this._enabled = enabled;
+        this._quickInputContainer.classList.toggle('no-drag', !enabled);
+    }
+    _setAlignmentState(value) {
+        this._quickInputAlignmentContext.set(value);
+        this._alignment.set(value ?? 'custom', undefined);
     }
     _registerLayoutListener() {
         this._register(Event.filter(this._layoutService.onDidLayoutContainer, e => e.container === this._container)((e) => this.layoutContainer(e.dimension)));
@@ -799,22 +1150,31 @@ let QuickInputDragAndDropController = class QuickInputDragAndDropController exte
         const dragArea = this._quickInputContainer;
         // Double click
         this._register(addDisposableGenericMouseUpListener(dragArea, (event) => {
+            if (!this._enabled) {
+                return;
+            }
             const originEvent = new StandardMouseEvent(getWindow(dragArea), event);
             if (originEvent.detail !== 2) {
                 return;
             }
             // Ignore event if the target is not the drag area
-            if (!this._quickInputDragAreas.some(({ node, includeChildren }) => includeChildren ? isAncestor(originEvent.target, node) : originEvent.target === node)) {
+            const area = this._quickInputDragAreas.find(({ node, includeChildren }) => includeChildren ? isAncestor(originEvent.target, node) : originEvent.target === node);
+            if (!area || area.excludeNodes?.some(node => isAncestor(originEvent.target, node))) {
                 return;
             }
             this.dndViewState.set({ top: undefined, left: undefined, done: true }, undefined);
+            this._setAlignmentState('top');
         }));
         // Mouse down
         this._register(addDisposableGenericMouseDownListener(dragArea, (e) => {
+            if (!this._enabled) {
+                return;
+            }
             const activeWindow = getWindow(this._layoutService.activeContainer);
             const originEvent = new StandardMouseEvent(activeWindow, e);
             // Ignore event if the target is not the drag area
-            if (!this._quickInputDragAreas.some(({ node, includeChildren }) => includeChildren ? isAncestor(originEvent.target, node) : originEvent.target === node)) {
+            const area = this._quickInputDragAreas.find(({ node, includeChildren }) => includeChildren ? isAncestor(originEvent.target, node) : originEvent.target === node);
+            if (!area || area.excludeNodes?.some(node => isAncestor(originEvent.target, node))) {
                 return;
             }
             // Mouse position offset relative to dragArea
@@ -872,15 +1232,15 @@ let QuickInputDragAndDropController = class QuickInputDragAndDropController exte
         this.dndViewState.set({ top, left, done: false }, undefined);
         if (snappingToCenterX) {
             if (snappingToTop) {
-                this._quickInputAlignmentContext.set('top');
+                this._setAlignmentState('top');
                 return;
             }
             else if (snappingToCenter) {
-                this._quickInputAlignmentContext.set('center');
+                this._setAlignmentState('center');
                 return;
             }
         }
-        this._quickInputAlignmentContext.set(undefined);
+        this._setAlignmentState(undefined);
     }
     _getTopSnapValue() {
         return this._layoutService.activeContainerOffset.quickPickTop;

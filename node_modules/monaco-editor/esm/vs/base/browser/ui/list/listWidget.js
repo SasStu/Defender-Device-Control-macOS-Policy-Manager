@@ -1,4 +1,4 @@
-import { isEditableElement, EventHelper, getWindow, isHTMLElement, getActiveElement, isMouseEvent } from '../../dom.js';
+import { isEditableElement, EventHelper, getWindow, getActiveElement, isHTMLElement, isMouseEvent } from '../../dom.js';
 import { createStyleSheet } from '../../domStylesheets.js';
 import { asCssValueWithDefault } from '../../cssValue.js';
 import { DomEmitter } from '../../event.js';
@@ -17,7 +17,7 @@ import { clamp } from '../../../common/numbers.js';
 import { isMacintosh } from '../../../common/platform.js';
 import { isNumber } from '../../../common/types.js';
 import './list.css';
-import { ListError } from './list.js';
+import { ListError, NotSelectableGroupId } from './list.js';
 import { ListView } from './listView.js';
 import { StandardMouseEvent } from '../../mouseEvent.js';
 import '../../../common/observableInternal/index.js';
@@ -112,6 +112,10 @@ class Trait {
             if (elements[j]) {
                 sortedIndexes.push(j + start);
             }
+        }
+        // Skip the indexes of the deleted elements, so the indexes after them are preserved
+        while (i < this.sortedIndexes.length && this.sortedIndexes[i] < end) {
+            i++;
         }
         while (i < this.sortedIndexes.length && this.sortedIndexes[i] >= end) {
             sortedIndexes.push(this.sortedIndexes[i++] + diff);
@@ -319,7 +323,14 @@ class KeyboardController {
     onCtrlA(e) {
         e.preventDefault();
         e.stopPropagation();
-        this.list.setSelection(range(this.list.length), e.browserEvent);
+        let selection = range(this.list.length);
+        // Filter by group if identity provider has getGroupId
+        const focusedElements = this.list.getFocus();
+        const referenceGroupId = focusedElements.length > 0 ? this.list.getElementGroupId(focusedElements[0]) : undefined;
+        if (referenceGroupId !== undefined) {
+            selection = this.list.filterIndicesByGroup(selection, referenceGroupId);
+        }
+        this.list.setSelection(selection, e.browserEvent);
         this.list.setAnchor(undefined);
         this.view.domNode.focus();
     }
@@ -503,13 +514,26 @@ class DOMFocusController {
         if (!focusedDomElement) {
             return;
         }
-        // eslint-disable-next-line no-restricted-syntax
-        const tabIndexElement = focusedDomElement.querySelector('[tabIndex]');
-        if (!tabIndexElement || !(isHTMLElement(tabIndexElement)) || tabIndexElement.tabIndex === -1) {
-            return;
-        }
-        const style = getWindow(tabIndexElement).getComputedStyle(tabIndexElement);
-        if (style.visibility === 'hidden' || style.display === 'none') {
+        const findTabbableElement = (element) => {
+            for (const child of element.children) {
+                if (!isHTMLElement(child)) {
+                    continue;
+                }
+                if (child.hasAttribute('tabIndex') && child.tabIndex !== -1 && !child.matches(':disabled')) {
+                    const style = getWindow(child).getComputedStyle(child);
+                    if (style.visibility !== 'hidden' && style.display !== 'none' && child.getClientRects().length > 0) {
+                        return child;
+                    }
+                }
+                const descendant = findTabbableElement(child);
+                if (descendant) {
+                    return descendant;
+                }
+            }
+            return undefined;
+        };
+        const tabIndexElement = findTabbableElement(focusedDomElement);
+        if (!tabIndexElement) {
             return;
         }
         e.preventDefault();
@@ -614,7 +638,11 @@ class MouseController {
         this.list.setFocus([focus], e.browserEvent);
         this.list.setAnchor(focus);
         if (!isMouseRightClick(e.browserEvent)) {
-            this.list.setSelection([focus], e.browserEvent);
+            // Check if the element is selectable (getGroupId must not return undefined)
+            const focusGroupId = this.list.getElementGroupId(focus);
+            if (focusGroupId !== NotSelectableGroupId) {
+                this.list.setSelection([focus], e.browserEvent);
+            }
         }
         this._onPointer.fire(e);
     }
@@ -643,7 +671,14 @@ class MouseController {
             }
             const min = Math.min(anchor, focus);
             const max = Math.max(anchor, focus);
-            const rangeSelection = range(min, max + 1);
+            let rangeSelection = range(min, max + 1);
+            const selectedElement = this.list.getSelection()[0];
+            if (selectedElement !== undefined) {
+                const referenceGroupId = this.list.getElementGroupId(selectedElement);
+                if (referenceGroupId !== undefined) {
+                    rangeSelection = this.list.filterIndicesByGroup(rangeSelection, referenceGroupId);
+                }
+            }
             const selection = this.list.getSelection();
             const contiguousRange = getContiguousRangeContaining(disjunction(selection, [anchor]), anchor);
             if (contiguousRange.length === 0) {
@@ -658,8 +693,15 @@ class MouseController {
             const newSelection = selection.filter(i => i !== focus);
             this.list.setFocus([focus]);
             this.list.setAnchor(focus);
+            const focusGroupId = this.list.getElementGroupId(focus);
+            if (focusGroupId === NotSelectableGroupId) {
+                return; // Cannot select this element, do nothing
+            }
             if (selection.length === newSelection.length) {
-                this.list.setSelection([...newSelection, focus], e.browserEvent);
+                const itemsToBeSelected = focusGroupId !== undefined ?
+                    this.list.filterIndicesByGroup([...newSelection, focus], focusGroupId)
+                    : [...newSelection, focus];
+                this.list.setSelection(itemsToBeSelected, e.browserEvent);
             }
             else {
                 this.list.setSelection(newSelection, e.browserEvent);
@@ -678,19 +720,21 @@ class DefaultStyleController {
     style(styles) {
         const suffix = this.selectorSuffix && `.${this.selectorSuffix}`;
         const content = [];
+        // `.hovered` renders a row's pointer-hover state without a pointer, e.g. in component fixtures.
+        const hover = ':is(:hover, .hovered)';
         if (styles.listBackground) {
             content.push(`.monaco-list${suffix} .monaco-list-rows { background: ${styles.listBackground}; }`);
         }
         if (styles.listFocusBackground) {
             content.push(`.monaco-list${suffix}:focus .monaco-list-row.focused { background-color: ${styles.listFocusBackground}; }`);
-            content.push(`.monaco-list${suffix}:focus .monaco-list-row.focused:hover { background-color: ${styles.listFocusBackground}; }`); // overwrite :hover style in this case!
+            content.push(`.monaco-list${suffix}:focus .monaco-list-row.focused${hover} { background-color: ${styles.listFocusBackground}; }`); // overwrite :hover style in this case!
         }
         if (styles.listFocusForeground) {
             content.push(`.monaco-list${suffix}:focus .monaco-list-row.focused { color: ${styles.listFocusForeground}; }`);
         }
         if (styles.listActiveSelectionBackground) {
             content.push(`.monaco-list${suffix}:focus .monaco-list-row.selected { background-color: ${styles.listActiveSelectionBackground}; }`);
-            content.push(`.monaco-list${suffix}:focus .monaco-list-row.selected:hover { background-color: ${styles.listActiveSelectionBackground}; }`); // overwrite :hover style in this case!
+            content.push(`.monaco-list${suffix}:focus .monaco-list-row.selected${hover} { background-color: ${styles.listActiveSelectionBackground}; }`); // overwrite :hover style in this case!
         }
         if (styles.listActiveSelectionForeground) {
             content.push(`.monaco-list${suffix}:focus .monaco-list-row.selected { color: ${styles.listActiveSelectionForeground}; }`);
@@ -712,27 +756,27 @@ class DefaultStyleController {
         }
         if (styles.listInactiveFocusForeground) {
             content.push(`.monaco-list${suffix} .monaco-list-row.focused { color:  ${styles.listInactiveFocusForeground}; }`);
-            content.push(`.monaco-list${suffix} .monaco-list-row.focused:hover { color:  ${styles.listInactiveFocusForeground}; }`); // overwrite :hover style in this case!
+            content.push(`.monaco-list${suffix} .monaco-list-row.focused${hover} { color:  ${styles.listInactiveFocusForeground}; }`); // overwrite :hover style in this case!
         }
         if (styles.listInactiveSelectionIconForeground) {
             content.push(`.monaco-list${suffix} .monaco-list-row.focused .codicon { color:  ${styles.listInactiveSelectionIconForeground}; }`);
         }
         if (styles.listInactiveFocusBackground) {
             content.push(`.monaco-list${suffix} .monaco-list-row.focused { background-color:  ${styles.listInactiveFocusBackground}; }`);
-            content.push(`.monaco-list${suffix} .monaco-list-row.focused:hover { background-color:  ${styles.listInactiveFocusBackground}; }`); // overwrite :hover style in this case!
+            content.push(`.monaco-list${suffix} .monaco-list-row.focused${hover} { background-color:  ${styles.listInactiveFocusBackground}; }`); // overwrite :hover style in this case!
         }
         if (styles.listInactiveSelectionBackground) {
             content.push(`.monaco-list${suffix} .monaco-list-row.selected { background-color:  ${styles.listInactiveSelectionBackground}; }`);
-            content.push(`.monaco-list${suffix} .monaco-list-row.selected:hover { background-color:  ${styles.listInactiveSelectionBackground}; }`); // overwrite :hover style in this case!
+            content.push(`.monaco-list${suffix} .monaco-list-row.selected${hover} { background-color:  ${styles.listInactiveSelectionBackground}; }`); // overwrite :hover style in this case!
         }
         if (styles.listInactiveSelectionForeground) {
             content.push(`.monaco-list${suffix} .monaco-list-row.selected { color: ${styles.listInactiveSelectionForeground}; }`);
         }
         if (styles.listHoverBackground) {
-            content.push(`.monaco-list${suffix}:not(.drop-target):not(.dragging) .monaco-list-row:hover:not(.selected):not(.focused) { background-color: ${styles.listHoverBackground}; }`);
+            content.push(`.monaco-list${suffix}:not(.drop-target):not(.dragging) .monaco-list-row${hover}:not(.selected):not(.focused) { background-color: ${styles.listHoverBackground}; }`);
         }
         if (styles.listHoverForeground) {
-            content.push(`.monaco-list${suffix}:not(.drop-target):not(.dragging) .monaco-list-row:hover:not(.selected):not(.focused) { color:  ${styles.listHoverForeground}; }`);
+            content.push(`.monaco-list${suffix}:not(.drop-target):not(.dragging) .monaco-list-row${hover}:not(.selected):not(.focused) { color:  ${styles.listHoverForeground}; }`);
         }
         /**
          * Outlines
@@ -759,7 +803,7 @@ class DefaultStyleController {
             content.push(`.monaco-list${suffix} .monaco-list-row.focused { outline: 1px dotted ${styles.listInactiveFocusOutline}; outline-offset: -1px; }`);
         }
         if (styles.listHoverOutline) { // default: activeContrastBorder
-            content.push(`.monaco-list${suffix} .monaco-list-row:hover { outline: 1px dashed ${styles.listHoverOutline}; outline-offset: -1px; }`);
+            content.push(`.monaco-list${suffix} .monaco-list-row${hover} { outline: 1px dashed ${styles.listHoverOutline}; outline-offset: -1px; }`);
         }
         if (styles.listDropOverBackground) {
             content.push(`
@@ -1064,6 +1108,7 @@ class List {
     get onPointer() { return this.mouseController.onPointer; }
     get onMouseDown() { return this.view.onMouseDown; }
     get onMouseOver() { return this.view.onMouseOver; }
+    get onMouseMove() { return this.view.onMouseMove; }
     get onMouseOut() { return this.view.onMouseOut; }
     get onTouchStart() { return this.view.onTouchStart; }
     get onTap() { return this.view.onTap; }
@@ -1155,6 +1200,7 @@ class List {
         this.disposables.add(this.mouseController);
         this.onDidChangeFocus(this._onFocusChange, this, this.disposables);
         this.onDidChangeSelection(this._onSelectionChange, this, this.disposables);
+        this.view.onDidScroll(this.onDidChangeActiveDescendant, this, this.disposables);
         if (this.accessibilityProvider) {
             const ariaLabel = this.accessibilityProvider.getWidgetAriaLabel();
             const observable = (ariaLabel && typeof ariaLabel !== 'string') ? ariaLabel : constObservable(ariaLabel);
@@ -1202,6 +1248,9 @@ class List {
         }
         this.eventBufferer.bufferEvents(() => this.spliceable.splice(start, deleteCount, elements));
     }
+    updateElementHeight(index, size) {
+        this.view.updateElementHeight(index, size, null);
+    }
     rerender() {
         this.view.rerender();
     }
@@ -1238,6 +1287,9 @@ class List {
     get firstVisibleIndex() {
         return this.view.firstVisibleIndex;
     }
+    get lastVisibleIndex() {
+        return this.view.lastVisibleIndex;
+    }
     get ariaLabel() {
         return this._ariaLabel;
     }
@@ -1257,6 +1309,7 @@ class List {
                 throw new ListError(this.user, `Invalid index ${index}`);
             }
         }
+        indexes = indexes.filter(i => this.getElementGroupId(i) !== NotSelectableGroupId);
         this.selection.set(indexes, browserEvent);
     }
     getSelection() {
@@ -1281,6 +1334,37 @@ class List {
     getAnchorElement() {
         const anchor = this.getAnchor();
         return typeof anchor === 'undefined' ? undefined : this.element(anchor);
+    }
+    /**
+     * Gets the group ID for an element at the given index.
+     * Returns undefined if no identity provider, no getGroupId method, or if the group ID is undefined.
+     */
+    getElementGroupId(index) {
+        const identityProvider = this.options.identityProvider;
+        if (!identityProvider?.getGroupId) {
+            return undefined;
+        }
+        const element = this.element(index);
+        return identityProvider.getGroupId(element);
+    }
+    /**
+     * Filters the given indices to only include those with a matching group ID.
+     * If no identity provider or getGroupId method exists, returns the original indices.
+     * If referenceGroupId is undefined, returns an empty array (elements without group IDs are not selectable).
+     */
+    filterIndicesByGroup(indices, referenceGroupId) {
+        const identityProvider = this.options.identityProvider;
+        if (!identityProvider?.getGroupId) {
+            return indices;
+        }
+        if (referenceGroupId === NotSelectableGroupId) {
+            return [];
+        }
+        return indices.filter(index => {
+            const element = this.element(index);
+            const groupId = identityProvider.getGroupId(element);
+            return groupId === referenceGroupId;
+        });
     }
     setFocus(indexes, browserEvent) {
         for (const index of indexes) {
@@ -1447,24 +1531,6 @@ class List {
             }
         }
     }
-    /**
-     * Returns the relative position of an element rendered in the list.
-     * Returns `null` if the element isn't *entirely* in the visible viewport.
-     */
-    getRelativeTop(index, paddingTop = 0) {
-        if (index < 0 || index >= this.length) {
-            throw new ListError(this.user, `Invalid index ${index}`);
-        }
-        const scrollTop = this.view.getScrollTop();
-        const elementTop = this.view.elementTop(index);
-        const elementHeight = this.view.elementHeight(index);
-        if (elementTop < scrollTop + paddingTop || elementTop + elementHeight > scrollTop + this.view.renderHeight) {
-            return null;
-        }
-        // y = mx + b
-        const m = elementHeight - this.view.renderHeight + paddingTop;
-        return Math.abs((scrollTop + paddingTop - elementTop) / m);
-    }
     getHTMLElement() {
         return this.view.domNode;
     }
@@ -1476,6 +1542,9 @@ class List {
     }
     getElementTop(index) {
         return this.view.elementTop(index);
+    }
+    getElementHeight(index) {
+        return this.view.elementHeight(index);
     }
     style(styles) {
         this.styleController.style(styles);
@@ -1491,11 +1560,20 @@ class List {
     onDidChangeActiveDescendant() {
         const focus = this.focus.get();
         if (focus.length > 0) {
+            const index = focus[0];
             let id;
             if (this.accessibilityProvider?.getActiveDescendantId) {
-                id = this.accessibilityProvider.getActiveDescendantId(this.view.element(focus[0]));
+                id = this.accessibilityProvider.getActiveDescendantId(this.view.element(index));
             }
-            this.view.domNode.setAttribute('aria-activedescendant', id || this.view.getElementDomId(focus[0]));
+            if (!id && this.view.domElement(index)) {
+                id = this.view.getElementDomId(index);
+            }
+            if (id) {
+                this.view.domNode.setAttribute('aria-activedescendant', id);
+            }
+            else {
+                this.view.domNode.removeAttribute('aria-activedescendant');
+            }
         }
         else {
             this.view.domNode.removeAttribute('aria-activedescendant');

@@ -17,8 +17,16 @@ class ResourceMap {
     constructor(arg, toKey) {
         this[_a] = 'ResourceMap';
         if (arg instanceof ResourceMap) {
-            this.map = new Map(arg.map);
-            this.toKey = toKey ?? ResourceMap.defaultToKey;
+            this.toKey = toKey ?? arg.toKey;
+            if (this.toKey === arg.toKey) {
+                this.map = new Map(arg.map);
+            }
+            else {
+                this.map = new Map();
+                for (const entry of arg.map.values()) {
+                    this.set(entry.uri, entry.value);
+                }
+            }
         }
         else if (isEntries(arg)) {
             this.map = new Map();
@@ -243,6 +251,7 @@ class LinkedMap {
             [Symbol.iterator]() {
                 return iterator;
             },
+            [Symbol.dispose]() { },
             next() {
                 if (map._state !== state) {
                     throw new Error(`LinkedMap got modified during iteration.`);
@@ -267,6 +276,7 @@ class LinkedMap {
             [Symbol.iterator]() {
                 return iterator;
             },
+            [Symbol.dispose]() { },
             next() {
                 if (map._state !== state) {
                     throw new Error(`LinkedMap got modified during iteration.`);
@@ -291,6 +301,7 @@ class LinkedMap {
             [Symbol.iterator]() {
                 return iterator;
             },
+            [Symbol.dispose]() { },
             next() {
                 if (map._state !== state) {
                     throw new Error(`LinkedMap got modified during iteration.`);
@@ -552,6 +563,10 @@ class BidirectionalMap {
         this._m2.clear();
     }
     set(key, value) {
+        const previousValue = this._m1.get(key);
+        if (previousValue !== undefined) {
+            this._m2.delete(previousValue);
+        }
         this._m1.set(key, value);
         this._m2.set(value, key);
     }
@@ -626,20 +641,23 @@ class NKeyMap {
     set(value, ...keys) {
         let currentMap = this._data;
         for (let i = 0; i < keys.length - 1; i++) {
-            if (!currentMap.has(keys[i])) {
-                currentMap.set(keys[i], new Map());
+            let nextMap = currentMap.get(keys[i]);
+            if (nextMap === undefined) {
+                nextMap = new Map();
+                currentMap.set(keys[i], nextMap);
             }
-            currentMap = currentMap.get(keys[i]);
+            currentMap = nextMap;
         }
         currentMap.set(keys[keys.length - 1], value);
     }
     get(...keys) {
         let currentMap = this._data;
         for (let i = 0; i < keys.length - 1; i++) {
-            if (!currentMap.has(keys[i])) {
+            const nextMap = currentMap.get(keys[i]);
+            if (nextMap === undefined) {
                 return undefined;
             }
-            currentMap = currentMap.get(keys[i]);
+            currentMap = nextMap;
         }
         return currentMap.get(keys[keys.length - 1]);
     }

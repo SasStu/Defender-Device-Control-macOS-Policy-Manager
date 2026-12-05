@@ -31,10 +31,10 @@ class IndentationToSpacesAction extends EditorAction {
     constructor() {
         super({
             id: IndentationToSpacesAction.ID,
-            label: localize2(1148, "Convert Indentation to Spaces"),
+            label: localize2(1213, "Convert Indentation to Spaces"),
             precondition: EditorContextKeys.writable,
             metadata: {
-                description: localize2(1149, "Convert the tab indentation to spaces."),
+                description: localize2(1214, "Convert the tab indentation to spaces."),
             }
         });
     }
@@ -62,10 +62,10 @@ class IndentationToTabsAction extends EditorAction {
     constructor() {
         super({
             id: IndentationToTabsAction.ID,
-            label: localize2(1150, "Convert Indentation to Tabs"),
+            label: localize2(1215, "Convert Indentation to Tabs"),
             precondition: EditorContextKeys.writable,
             metadata: {
-                description: localize2(1151, "Convert the spaces indentation to tabs."),
+                description: localize2(1216, "Convert the spaces indentation to tabs."),
             }
         });
     }
@@ -108,17 +108,17 @@ class ChangeIndentationSizeAction extends EditorAction {
             label: n.toString(),
             // add description for tabSize value set in the configuration
             description: (n === creationOpts.tabSize && n === modelOpts.tabSize
-                ? localize(1144, "Configured Tab Size")
+                ? localize(1209, "Configured Tab Size")
                 : n === creationOpts.tabSize
-                    ? localize(1145, "Default Tab Size")
+                    ? localize(1210, "Default Tab Size")
                     : n === modelOpts.tabSize
-                        ? localize(1146, "Current Tab Size")
+                        ? localize(1211, "Current Tab Size")
                         : undefined)
         }));
         // auto focus the tabSize set for the current editor
         const autoFocusIndex = Math.min(model.getOptions().tabSize - 1, 7);
         setTimeout(() => {
-            quickInputService.pick(picks, { placeHolder: localize(1147, "Select Tab Size for Current File"), activeItem: picks[autoFocusIndex] }).then(pick => {
+            quickInputService.pick(picks, { placeHolder: localize(1212, "Select Tab Size for Current File"), activeItem: picks[autoFocusIndex] }).then(pick => {
                 if (pick) {
                     if (model && !model.isDisposed()) {
                         const pickedVal = parseInt(pick.label, 10);
@@ -145,10 +145,10 @@ class IndentUsingTabs extends ChangeIndentationSizeAction {
     constructor() {
         super(false, false, {
             id: IndentUsingTabs.ID,
-            label: localize2(1152, "Indent Using Tabs"),
+            label: localize2(1217, "Indent Using Tabs"),
             precondition: undefined,
             metadata: {
-                description: localize2(1153, "Use indentation with tabs."),
+                description: localize2(1218, "Use indentation with tabs."),
             }
         });
     }
@@ -158,10 +158,10 @@ class IndentUsingSpaces extends ChangeIndentationSizeAction {
     constructor() {
         super(true, false, {
             id: IndentUsingSpaces.ID,
-            label: localize2(1154, "Indent Using Spaces"),
+            label: localize2(1219, "Indent Using Spaces"),
             precondition: undefined,
             metadata: {
-                description: localize2(1155, "Use indentation with spaces."),
+                description: localize2(1220, "Use indentation with spaces."),
             }
         });
     }
@@ -171,10 +171,10 @@ class ChangeTabDisplaySize extends ChangeIndentationSizeAction {
     constructor() {
         super(true, true, {
             id: ChangeTabDisplaySize.ID,
-            label: localize2(1156, "Change Tab Display Size"),
+            label: localize2(1221, "Change Tab Display Size"),
             precondition: undefined,
             metadata: {
-                description: localize2(1157, "Change the space size equivalent of the tab."),
+                description: localize2(1222, "Change the space size equivalent of the tab."),
             }
         });
     }
@@ -184,10 +184,10 @@ class DetectIndentation extends EditorAction {
     constructor() {
         super({
             id: DetectIndentation.ID,
-            label: localize2(1158, "Detect Indentation from Content"),
+            label: localize2(1223, "Detect Indentation from Content"),
             precondition: undefined,
             metadata: {
-                description: localize2(1159, "Detect the indentation from content."),
+                description: localize2(1224, "Detect the indentation from content."),
             }
         });
     }
@@ -205,10 +205,10 @@ class ReindentLinesAction extends EditorAction {
     constructor() {
         super({
             id: 'editor.action.reindentlines',
-            label: localize2(1160, "Reindent Lines"),
+            label: localize2(1225, "Reindent Lines"),
             precondition: EditorContextKeys.writable,
             metadata: {
-                description: localize2(1161, "Reindent the lines of the editor."),
+                description: localize2(1226, "Reindent the lines of the editor."),
             },
             canTriggerInlineEdits: true,
         });
@@ -231,10 +231,10 @@ class ReindentSelectedLinesAction extends EditorAction {
     constructor() {
         super({
             id: 'editor.action.reindentselectedlines',
-            label: localize2(1162, "Reindent Selected Lines"),
+            label: localize2(1227, "Reindent Selected Lines"),
             precondition: EditorContextKeys.writable,
             metadata: {
-                description: localize2(1163, "Reindent the selected lines of the editor."),
+                description: localize2(1228, "Reindent the selected lines of the editor."),
             },
             canTriggerInlineEdits: true,
         });

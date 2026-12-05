@@ -262,7 +262,9 @@ let StickyScrollController = class StickyScrollController extends Disposable {
             this._revealPosition(position);
         }));
         this._register(addDisposableListener(mainWindow, EventType.MOUSE_MOVE, mouseEvent => {
-            this._mouseTarget = mouseEvent.target;
+            // Only remember targets inside the widget to not retain arbitrary, later detached, DOM (#146841)
+            const target = mouseEvent.target;
+            this._mouseTarget = isHTMLElement(target) && this._stickyScrollWidget.getDomNode().contains(target) ? target : null;
             this._onMouseMoveOrKeyDown(mouseEvent);
         }));
         this._register(addDisposableListener(mainWindow, EventType.KEY_DOWN, mouseEvent => {
@@ -349,6 +351,7 @@ let StickyScrollController = class StickyScrollController extends Disposable {
         this._contextMenuService.showContextMenu({
             menuId: MenuId.StickyScrollContext,
             getAnchor: () => event,
+            menuActionOptions: { renderShortTitle: true },
         });
     }
     _onMouseMoveOrKeyDown(mouseEvent) {
@@ -384,7 +387,7 @@ let StickyScrollController = class StickyScrollController extends Disposable {
         this._renderStickyScroll(line);
     }
     _readConfiguration() {
-        const options = this._editor.getOption(131 /* EditorOption.stickyScroll */);
+        const options = this._editor.getOption(134 /* EditorOption.stickyScroll */);
         if (options.enabled === false) {
             this._editor.removeOverlayWidget(this._stickyScrollWidget);
             this._resetState();
@@ -411,21 +414,37 @@ let StickyScrollController = class StickyScrollController extends Disposable {
         }
         const lineNumberOption = this._editor.getOption(76 /* EditorOption.lineNumbers */);
         if (lineNumberOption.renderType === 2 /* RenderLineNumbersType.Relative */) {
-            this._sessionStore.add(this._editor.onDidChangeCursorPosition(() => {
-                this._showEndForLine = undefined;
-                this._renderStickyScroll(0);
-            }));
+            if (!this._cursorPositionListener) {
+                this._cursorPositionListener = this._editor.onDidChangeCursorPosition((e) => {
+                    if (this._positionLineNumber === e.position.lineNumber) {
+                        return;
+                    }
+                    this._positionLineNumber = e.position.lineNumber;
+                    this._showEndForLine = undefined;
+                    this._renderStickyScroll(0);
+                });
+                this._sessionStore.add(this._cursorPositionListener);
+            }
+        }
+        else if (this._cursorPositionListener) {
+            this._sessionStore.delete(this._cursorPositionListener);
+            this._cursorPositionListener.dispose();
+            this._cursorPositionListener = undefined;
         }
     }
     _readConfigurationChange(event) {
-        if (event.hasChanged(131 /* EditorOption.stickyScroll */)
-            || event.hasChanged(81 /* EditorOption.minimap */)
+        if (event.hasChanged(134 /* EditorOption.stickyScroll */)
+            || event.hasChanged(82 /* EditorOption.minimap */)
             || event.hasChanged(75 /* EditorOption.lineHeight */)
-            || event.hasChanged(126 /* EditorOption.showFoldingControls */)
+            || event.hasChanged(129 /* EditorOption.showFoldingControls */)
             || event.hasChanged(76 /* EditorOption.lineNumbers */)) {
             this._readConfiguration();
         }
-        if (event.hasChanged(76 /* EditorOption.lineNumbers */) || event.hasChanged(52 /* EditorOption.folding */) || event.hasChanged(126 /* EditorOption.showFoldingControls */)) {
+        if (event.hasChanged(76 /* EditorOption.lineNumbers */)
+            || event.hasChanged(52 /* EditorOption.folding */)
+            || event.hasChanged(129 /* EditorOption.showFoldingControls */)
+            || event.hasChanged(59 /* EditorOption.fontInfo */)
+            || event.hasChanged(179 /* EditorOption.effectiveFullwidthCharacterWidth */)) {
             this._renderStickyScroll(0);
         }
     }
@@ -518,7 +537,7 @@ let StickyScrollController = class StickyScrollController extends Disposable {
         this._stickyScrollWidget.setState(undefined, undefined);
     }
     findScrollWidgetState() {
-        const maxNumberStickyLines = Math.min(this._maxStickyLines, this._editor.getOption(131 /* EditorOption.stickyScroll */).maxLineCount);
+        const maxNumberStickyLines = Math.min(this._maxStickyLines, this._editor.getOption(134 /* EditorOption.stickyScroll */).maxLineCount);
         const scrollTop = this._editor.getScrollTop();
         let lastLineRelativePosition = 0;
         const startLineNumbers = [];

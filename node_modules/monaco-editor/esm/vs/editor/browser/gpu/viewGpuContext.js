@@ -1,21 +1,24 @@
 import { localize } from '../../../nls.js';
 import { getActiveWindow, addDisposableListener } from '../../../base/browser/dom.js';
 import { createFastDomNode } from '../../../base/browser/fastDomNode.js';
+import { Color } from '../../../base/common/color.js';
 import { BugIndicatingError } from '../../../base/common/errors.js';
 import { Disposable } from '../../../base/common/lifecycle.js';
 import '../../../base/common/observableInternal/index.js';
+import { isFullWidthCharacter } from '../../../base/common/strings.js';
 import { IInstantiationService } from '../../../platform/instantiation/common/instantiation.js';
 import { TextureAtlas } from './atlas/textureAtlas.js';
 import { IConfigurationService } from '../../../platform/configuration/common/configuration.js';
 import { Severity, INotificationService } from '../../../platform/notification/common/notification.js';
+import { IThemeService } from '../../../platform/theme/common/themeService.js';
 import { GPULifecycle } from './gpuDisposable.js';
 import { ensureNonNullable, observeDevicePixelDimensions } from './gpuUtils.js';
 import { RectangleRenderer } from './rectangleRenderer.js';
 import { DecorationCssRuleExtractor } from './css/decorationCssRuleExtractor.js';
 import { Event } from '../../../base/common/event.js';
 import { DecorationStyleCache } from './css/decorationStyleCache.js';
-import { runOnChange } from '../../../base/common/observableInternal/utils/runOnChange.js';
 import { observableValue } from '../../../base/common/observableInternal/observables/observableValue.js';
+import { runOnChange } from '../../../base/common/observableInternal/utils/runOnChange.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -61,11 +64,12 @@ let ViewGpuContext = class ViewGpuContext extends Disposable {
     get atlas() {
         return ViewGpuContext_1.atlas;
     }
-    constructor(context, _instantiationService, _notificationService, configurationService) {
+    constructor(context, _instantiationService, _notificationService, configurationService, _themeService) {
         super();
         this._instantiationService = _instantiationService;
         this._notificationService = _notificationService;
         this.configurationService = configurationService;
+        this._themeService = _themeService;
         /**
          * The hard cap for line columns rendered by the GPU renderer.
          */
@@ -86,7 +90,7 @@ let ViewGpuContext = class ViewGpuContext extends Disposable {
         if (!ViewGpuContext_1.device) {
             ViewGpuContext_1.device = GPULifecycle.requestDevice((message) => {
                 const choices = [{
-                        label: localize(78, "Use DOM-based rendering"),
+                        label: localize(82, "Use DOM-based rendering"),
                         run: () => this.configurationService.updateValue('editor.experimentalGpuAcceleration', 'off'),
                     }];
                 this._notificationService.prompt(Severity.Warning, message, choices);
@@ -104,6 +108,11 @@ let ViewGpuContext = class ViewGpuContext extends Disposable {
         }));
         this.devicePixelRatio = dprObs;
         this._register(runOnChange(this.devicePixelRatio, () => ViewGpuContext_1.atlas?.clear()));
+        // Clear decoration CSS caches when theme changes as CSS variables may have different values
+        this._register(this._themeService.onDidColorThemeChange(() => {
+            ViewGpuContext_1.decorationCssRuleExtractor.clear();
+            ViewGpuContext_1.atlas?.clear();
+        }));
         const canvasDevicePixelDimensions = observableValue(this, { width: this.canvas.domNode.width, height: this.canvas.domNode.height });
         this._register(observeDevicePixelDimensions(this.canvas.domNode, getActiveWindow(), (width, height) => {
             this.canvas.domNode.width = width;
@@ -113,10 +122,10 @@ let ViewGpuContext = class ViewGpuContext extends Disposable {
         this.canvasDevicePixelDimensions = canvasDevicePixelDimensions;
         const contentLeft = observableValue(this, 0);
         this._register(this.configurationService.onDidChangeConfiguration(e => {
-            contentLeft.set(context.configuration.options.get(165 /* EditorOption.layoutInfo */).contentLeft, undefined);
+            contentLeft.set(context.configuration.options.get(169 /* EditorOption.layoutInfo */).contentLeft, undefined);
         }));
         this.contentLeft = contentLeft;
-        this.rectangleRenderer = this._instantiationService.createInstance(RectangleRenderer, context, this.contentLeft, this.devicePixelRatio, this.canvas.domNode, this.ctx, ViewGpuContext_1.device);
+        this.rectangleRenderer = this._register(this._instantiationService.createInstance(RectangleRenderer, context, this.contentLeft, this.devicePixelRatio, this.canvas.domNode, this.ctx, ViewGpuContext_1.device));
     }
     /**
      * This method determines which lines can be and are allowed to be rendered using the GPU
@@ -127,7 +136,8 @@ let ViewGpuContext = class ViewGpuContext extends Disposable {
         const data = viewportData.getViewLineRenderingData(lineNumber);
         // Check if the line has simple attributes that aren't supported
         if (data.containsRTL ||
-            data.maxColumn > this.maxGpuCols) {
+            data.maxColumn > this.maxGpuCols ||
+            requiresDomFullwidthCharacterRendering(options, data.content)) {
             return false;
         }
         // Check if all inline decorations are supported
@@ -170,6 +180,9 @@ let ViewGpuContext = class ViewGpuContext extends Disposable {
         }
         if (data.maxColumn > this.maxGpuCols) {
             reasons.push('maxColumn > maxGpuCols');
+        }
+        if (requiresDomFullwidthCharacterRendering(options, data.content)) {
+            reasons.push('useTwoCellFullwidthCharacters');
         }
         if (data.inlineDecorations.length > 0) {
             let supported = true;
@@ -218,8 +231,21 @@ let ViewGpuContext = class ViewGpuContext extends Disposable {
 ViewGpuContext = ViewGpuContext_1 = __decorate([
     __param(1, IInstantiationService),
     __param(2, INotificationService),
-    __param(3, IConfigurationService)
+    __param(3, IConfigurationService),
+    __param(4, IThemeService)
 ], ViewGpuContext);
+function requiresDomFullwidthCharacterRendering(options, content) {
+    if (!options.useTwoCellFullwidthCharacters) {
+        return false;
+    }
+    const limit = options.stopRenderingLineAfter === -1 ? content.length : Math.min(options.stopRenderingLineAfter, content.length);
+    for (let offset = 0; offset < limit; offset++) {
+        if (isFullWidthCharacter(content.charCodeAt(offset))) {
+            return true;
+        }
+    }
+    return false;
+}
 /**
  * A list of supported decoration CSS rules that can be used in the GPU renderer.
  */
@@ -227,6 +253,11 @@ const gpuSupportedDecorationCssRules = [
     'color',
     'font-weight',
     'opacity',
+    'text-decoration',
+    'text-decoration-color',
+    'text-decoration-line',
+    'text-decoration-style',
+    'text-decoration-thickness',
 ];
 function supportsCssRule(rule, style) {
     if (!gpuSupportedDecorationCssRules.includes(rule)) {
@@ -234,6 +265,31 @@ function supportsCssRule(rule, style) {
     }
     // Check for values that aren't supported
     switch (rule) {
+        case 'text-decoration':
+        case 'text-decoration-line': {
+            const value = style.getPropertyValue(rule);
+            // Only line-through is supported currently
+            return value === 'line-through';
+        }
+        case 'text-decoration-color': {
+            const value = style.getPropertyValue(rule);
+            // Support var(--something, initial/inherit) which falls back to currentcolor
+            if (/^var\(--[^,]+,\s*(?:initial|inherit)\)$/.test(value)) {
+                return true;
+            }
+            // Support parsed color values
+            return Color.Format.CSS.parse(value) !== null;
+        }
+        case 'text-decoration-style': {
+            const value = style.getPropertyValue(rule);
+            // Only 'initial' (solid) is supported
+            return value === 'initial';
+        }
+        case 'text-decoration-thickness': {
+            const value = style.getPropertyValue(rule);
+            // Only pixel values and 'initial' are supported
+            return value === 'initial' || /^\d+(\.\d+)?px$/.test(value);
+        }
         default: return true;
     }
 }

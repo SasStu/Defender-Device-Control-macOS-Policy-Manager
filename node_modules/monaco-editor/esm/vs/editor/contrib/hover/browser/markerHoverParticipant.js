@@ -1,4 +1,5 @@
 import { $ as $$1, append, addDisposableListener, getDomNodePagePosition } from '../../../../base/browser/dom.js';
+import { SeverityIcon } from '../../../../base/browser/ui/severityIcon/severityIcon.js';
 import { isNonEmptyArray } from '../../../../base/common/arrays.js';
 import { disposableTimeout, createCancelablePromise } from '../../../../base/common/async.js';
 import { onUnexpectedError } from '../../../../base/common/errors.js';
@@ -13,6 +14,8 @@ import { CodeActionTriggerSource, CodeActionKind } from '../../codeAction/common
 import { MarkerController, NextMarkerAction } from '../../gotoError/browser/gotoError.js';
 import { RenderedHoverParts } from './hoverTypes.js';
 import { localize } from '../../../../nls.js';
+import { IMenuService, MenuId, MenuItemAction } from '../../../../platform/actions/common/actions.js';
+import { IContextKeyService } from '../../../../platform/contextkey/common/contextkey.js';
 import { MarkerSeverity, IMarkerData } from '../../../../platform/markers/common/markers.js';
 import { IOpenerService } from '../../../../platform/opener/common/opener.js';
 import { Progress } from '../../../../platform/progress/common/progress.js';
@@ -33,6 +36,9 @@ var __param = (undefined && undefined.__param) || function (paramIndex, decorato
     return function (target, key) { decorator(target, key, paramIndex); }
 };
 const $ = $$1;
+function getSeverityLabel(severity) {
+    return severity === MarkerSeverity.Hint ? localize(1202, "Hint") : MarkerSeverity.toString(severity);
+}
 class MarkerHover {
     constructor(owner, range, marker) {
         this.owner = owner;
@@ -51,11 +57,13 @@ const markerCodeActionTrigger = {
     triggerAction: CodeActionTriggerSource.QuickFixHover
 };
 let MarkerHoverParticipant = class MarkerHoverParticipant {
-    constructor(_editor, _markerDecorationsService, _openerService, _languageFeaturesService) {
+    constructor(_editor, _markerDecorationsService, _openerService, _languageFeaturesService, _menuService, _contextKeyService) {
         this._editor = _editor;
         this._markerDecorationsService = _markerDecorationsService;
         this._openerService = _openerService;
         this._languageFeaturesService = _languageFeaturesService;
+        this._menuService = _menuService;
+        this._contextKeyService = _contextKeyService;
         this.hoverOrdinal = 1;
         this.recentMarkerCodeActionsInfo = undefined;
     }
@@ -87,25 +95,34 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
         if (!hoverParts.length) {
             return new RenderedHoverParts([]);
         }
+        const sortedHoverParts = hoverParts.slice().sort((a, b) => MarkerSeverity.compare(a.marker.severity, b.marker.severity));
         const renderedHoverParts = [];
-        hoverParts.forEach(hoverPart => {
+        sortedHoverParts.forEach(hoverPart => {
             const renderedMarkerHover = this._renderMarkerHover(hoverPart);
             context.fragment.appendChild(renderedMarkerHover.hoverElement);
             renderedHoverParts.push(renderedMarkerHover);
         });
-        const markerHoverForStatusbar = hoverParts.length === 1 ? hoverParts[0] : hoverParts.sort((a, b) => MarkerSeverity.compare(a.marker.severity, b.marker.severity))[0];
-        const disposables = this._renderMarkerStatusbar(context, markerHoverForStatusbar);
+        const disposables = this._renderMarkerStatusbar(context, sortedHoverParts[0]);
         return new RenderedHoverParts(renderedHoverParts, disposables);
     }
     getAccessibleContent(hoverPart) {
-        return hoverPart.marker.message;
+        const { marker } = hoverPart;
+        const relatedInformation = isNonEmptyArray(marker.relatedInformation)
+            ? marker.relatedInformation.map(related => `${basename(related.resource)}(${related.startLineNumber}, ${related.startColumn}): ${related.message}`).join('\n')
+            : undefined;
+        return [localize(1203, "{0}: {1}", getSeverityLabel(marker.severity), marker.message), relatedInformation].filter(value => !!value).join('\n');
     }
     _renderMarkerHover(markerHover) {
         const disposables = new DisposableStore();
         const hoverElement = $('div.hover-row');
-        const markerElement = append(hoverElement, $('div.marker.hover-contents'));
-        const { source, message, code, relatedInformation } = markerHover.marker;
-        this._editor.applyFontInfo(markerElement);
+        const markerContainer = append(hoverElement, $('div.marker.hover-contents'));
+        const { source, message, code, relatedInformation, severity } = markerHover.marker;
+        this._editor.applyFontInfo(markerContainer);
+        const severityIcon = append(markerContainer, $('span.marker-severity'));
+        severityIcon.classList.add(...SeverityIcon.className(MarkerSeverity.toSeverity(severity)).split(' '));
+        severityIcon.setAttribute('role', 'img');
+        severityIcon.setAttribute('aria-label', getSeverityLabel(severity));
+        const markerElement = append(markerContainer, $('div.marker-message'));
         const messageElement = append(markerElement, $('span'));
         messageElement.style.whiteSpace = 'pre-wrap';
         messageElement.innerText = message;
@@ -120,7 +137,7 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
                 const codeLink = append(sourceAndCodeElement, $('a.code-link'));
                 codeLink.setAttribute('href', code.target.toString(true));
                 disposables.add(addDisposableListener(codeLink, 'click', (e) => {
-                    this._openerService.open(code.target, { allowCommands: true });
+                    this._openerService.open(code.target);
                     e.preventDefault();
                     e.stopPropagation();
                 }));
@@ -173,7 +190,7 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
             const markerController = MarkerController.get(this._editor);
             if (markerController) {
                 context.statusBar.addAction({
-                    label: localize(1139, "View Problem"),
+                    label: localize(1204, "View Problem"),
                     commandId: NextMarkerAction.ID,
                     run: () => {
                         context.hide();
@@ -183,19 +200,44 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
                 });
             }
         }
-        if (!this._editor.getOption(104 /* EditorOption.readOnly */)) {
+        // Menu-contributed actions (e.g. fix with inline chat)
+        const menuActions = [];
+        for (const [, actions] of this._menuService.getMenuActions(MenuId.MarkerHoverStatusBar, this._contextKeyService)) {
+            for (const action of actions) {
+                if (action instanceof MenuItemAction && action.enabled) {
+                    menuActions.push(action);
+                }
+            }
+        }
+        const renderMenuActions = () => {
+            for (const action of menuActions) {
+                context.statusBar.addAction({
+                    label: action.label,
+                    commandId: action.id,
+                    iconClass: action.class,
+                    run: () => {
+                        context.hide();
+                        this._editor.setSelection(Range.lift(markerHover.range));
+                        action.run();
+                    }
+                });
+            }
+        };
+        if (!this._editor.getOption(106 /* EditorOption.readOnly */)) {
             const quickfixPlaceholderElement = context.statusBar.append($('div'));
             if (this.recentMarkerCodeActionsInfo) {
                 if (IMarkerData.makeKey(this.recentMarkerCodeActionsInfo.marker) === IMarkerData.makeKey(markerHover.marker)) {
                     if (!this.recentMarkerCodeActionsInfo.hasCodeActions) {
-                        quickfixPlaceholderElement.textContent = localize(1140, "No quick fixes available");
+                        if (menuActions.length === 0) {
+                            quickfixPlaceholderElement.textContent = localize(1205, "No quick fixes available");
+                        }
                     }
                 }
                 else {
                     this.recentMarkerCodeActionsInfo = undefined;
                 }
             }
-            const updatePlaceholderDisposable = this.recentMarkerCodeActionsInfo && !this.recentMarkerCodeActionsInfo.hasCodeActions ? Disposable.None : disposableTimeout(() => quickfixPlaceholderElement.textContent = localize(1141, "Checking for quick fixes..."), 200, disposables);
+            const updatePlaceholderDisposable = this.recentMarkerCodeActionsInfo && !this.recentMarkerCodeActionsInfo.hasCodeActions ? Disposable.None : disposableTimeout(() => quickfixPlaceholderElement.textContent = localize(1206, "Checking for quick fixes..."), 200, disposables);
             if (!quickfixPlaceholderElement.textContent) {
                 // Have some content in here to avoid flickering
                 quickfixPlaceholderElement.textContent = String.fromCharCode(0xA0); // &nbsp;
@@ -207,7 +249,13 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
                 this.recentMarkerCodeActionsInfo = { marker: markerHover.marker, hasCodeActions: actions.validActions.length > 0 };
                 if (!this.recentMarkerCodeActionsInfo.hasCodeActions) {
                     actions.dispose();
-                    quickfixPlaceholderElement.textContent = localize(1142, "No quick fixes available");
+                    if (menuActions.length === 0) {
+                        quickfixPlaceholderElement.textContent = localize(1207, "No quick fixes available");
+                    }
+                    else {
+                        quickfixPlaceholderElement.style.display = 'none';
+                    }
+                    renderMenuActions();
                     return;
                 }
                 quickfixPlaceholderElement.style.display = 'none';
@@ -218,15 +266,12 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
                     }
                 }));
                 context.statusBar.addAction({
-                    label: localize(1143, "Quick Fix..."),
+                    label: localize(1208, "Quick Fix..."),
                     commandId: quickFixCommandId,
                     run: (target) => {
                         showing = true;
                         const controller = CodeActionController.get(this._editor);
                         const elementPosition = getDomNodePagePosition(target);
-                        // Hide the hover pre-emptively, otherwise the editor can close the code actions
-                        // context menu as well when using keyboard navigation
-                        context.hide();
                         controller?.showCodeActions(markerCodeActionTrigger, actions, {
                             x: elementPosition.left,
                             y: elementPosition.top,
@@ -247,11 +292,19 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
                         }
                     });
                 }
+                else {
+                    // Only show menu-contributed actions (e.g. inline chat Fix) when there
+                    // is no AI code action, to avoid duplicate Fix entry points.
+                    renderMenuActions();
+                }
                 // Notify that the contents have changed given we added
                 // actions to the hover
                 // https://github.com/microsoft/vscode/issues/250424
                 context.onContentsChanged();
             }, onUnexpectedError);
+        }
+        else {
+            renderMenuActions();
         }
         return disposables;
     }
@@ -264,7 +317,9 @@ let MarkerHoverParticipant = class MarkerHoverParticipant {
 MarkerHoverParticipant = __decorate([
     __param(1, IMarkerDecorationsService),
     __param(2, IOpenerService),
-    __param(3, ILanguageFeaturesService)
+    __param(3, ILanguageFeaturesService),
+    __param(4, IMenuService),
+    __param(5, IContextKeyService)
 ], MarkerHoverParticipant);
 
 export { MarkerHover, MarkerHoverParticipant };

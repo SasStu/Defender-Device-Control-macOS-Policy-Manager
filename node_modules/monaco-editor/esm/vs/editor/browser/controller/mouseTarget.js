@@ -178,11 +178,11 @@ class HitTestContext {
     constructor(context, viewHelper, lastRenderData) {
         this.viewModel = context.viewModel;
         const options = context.configuration.options;
-        this.layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        this.layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this.viewDomNode = viewHelper.viewDomNode;
         this.viewLinesGpu = viewHelper.viewLinesGpu;
         this.lineHeight = options.get(75 /* EditorOption.lineHeight */);
-        this.stickyTabStops = options.get(132 /* EditorOption.stickyTabStops */);
+        this.stickyTabStops = options.get(135 /* EditorOption.stickyTabStops */);
         this.typicalHalfwidthCharacterWidth = options.get(59 /* EditorOption.fontInfo */).typicalHalfwidthCharacterWidth;
         this.lastRenderData = lastRenderData;
         this._context = context;
@@ -679,7 +679,7 @@ class MouseTargetFactory {
     }
     getMouseColumn(relativePos) {
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         const mouseContentHorizontalOffset = this._context.viewLayout.getCurrentScrollLeft() + relativePos.x - layoutInfo.contentLeft;
         return MouseTargetFactory._getMouseColumn(mouseContentHorizontalOffset, options.get(59 /* EditorOption.fontInfo */).typicalHalfwidthCharacterWidth);
     }
@@ -908,12 +908,13 @@ function shadowCaretRangeFromPoint(shadowRoot, x, y) {
         const rect = el.getBoundingClientRect();
         // And its font (the computed shorthand font property might be empty, see #3217)
         const elWindow = getWindow(el);
-        const fontStyle = elWindow.getComputedStyle(el, null).getPropertyValue('font-style');
-        const fontVariant = elWindow.getComputedStyle(el, null).getPropertyValue('font-variant');
-        const fontWeight = elWindow.getComputedStyle(el, null).getPropertyValue('font-weight');
-        const fontSize = elWindow.getComputedStyle(el, null).getPropertyValue('font-size');
-        const lineHeight = elWindow.getComputedStyle(el, null).getPropertyValue('line-height');
-        const fontFamily = elWindow.getComputedStyle(el, null).getPropertyValue('font-family');
+        const computedStyle = elWindow.getComputedStyle(el, null);
+        const fontStyle = computedStyle.getPropertyValue('font-style');
+        const fontVariant = computedStyle.getPropertyValue('font-variant');
+        const fontWeight = computedStyle.getPropertyValue('font-weight');
+        const fontSize = computedStyle.getPropertyValue('font-size');
+        const lineHeight = computedStyle.getPropertyValue('line-height');
+        const fontFamily = computedStyle.getPropertyValue('font-family');
         const font = `${fontStyle} ${fontVariant} ${fontWeight} ${fontSize}/${lineHeight} ${fontFamily}`;
         // And also its txt content
         const text = el.innerText;

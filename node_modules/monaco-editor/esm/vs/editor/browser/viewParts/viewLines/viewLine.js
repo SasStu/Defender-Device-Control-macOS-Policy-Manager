@@ -1,6 +1,7 @@
 import { isFirefox, isSafari, isWebKit } from '../../../../base/browser/browser.js';
 import { createFastDomNode } from '../../../../base/browser/fastDomNode.js';
 import { isNative, isLinux } from '../../../../base/common/platform.js';
+import { isFullWidthCharacter } from '../../../../base/common/strings.js';
 import { RangeUtil } from './rangeUtil.js';
 import { VisibleRanges, FloatHorizontalRange } from '../../view/renderingContext.js';
 import { LineDecoration } from '../../../common/viewLayout/lineDecorations.js';
@@ -93,7 +94,7 @@ class ViewLine {
         const lineData = viewportData.getViewLineRenderingData(lineNumber);
         const options = this._options;
         const actualInlineDecorations = LineDecoration.filter(lineData.inlineDecorations, lineNumber, lineData.minColumn, lineData.maxColumn);
-        const renderWhitespace = (lineData.hasVariableFonts || options.experimentalWhitespaceRendering === 'off') ? options.renderWhitespace : 'none';
+        const renderWhitespace = options.experimentalWhitespaceRendering === 'off' ? options.renderWhitespace : 'none';
         const allowFastRendering = !lineData.hasVariableFonts;
         // Only send selection information when needed for rendering whitespace
         let selectionsOnLine = null;
@@ -119,7 +120,7 @@ class ViewLine {
                 }
             }
         }
-        const renderLineInput = new RenderLineInput(options.useMonospaceOptimizations, options.canUseHalfwidthRightwardsArrow, lineData.content, lineData.continuesWithWrappedLine, lineData.isBasicASCII, lineData.containsRTL, lineData.minColumn - 1, lineData.tokens, actualInlineDecorations, lineData.tabSize, lineData.startVisibleColumn, options.spaceWidth, options.middotWidth, options.wsmiddotWidth, options.stopRenderingLineAfter, renderWhitespace, options.renderControlCharacters, options.fontLigatures !== EditorFontLigatures.OFF, selectionsOnLine, lineData.textDirection, options.verticalScrollbarSize);
+        const renderLineInput = new RenderLineInput(options.useMonospaceOptimizations, options.canUseHalfwidthRightwardsArrow, lineData.content, lineData.continuesWithWrappedLine, lineData.isBasicASCII, lineData.containsRTL, lineData.minColumn - 1, lineData.tokens, actualInlineDecorations, lineData.tabSize, lineData.startVisibleColumn, options.spaceWidth, options.middotWidth, options.wsmiddotWidth, options.stopRenderingLineAfter, renderWhitespace, options.renderControlCharacters, options.fontLigatures !== EditorFontLigatures.OFF, selectionsOnLine, lineData.textDirection, options.verticalScrollbarSize, false, options.useTwoCellFullwidthCharacters);
         if (this._renderedViewLine && this._renderedViewLine.input.equals(renderLineInput)) {
             // no need to do anything, we have the same render input
             return false;
@@ -237,6 +238,9 @@ class ViewLine {
         }
         return this._renderedViewLine.getColumnOfNodeOffset(spanNode, offset);
     }
+    resetCachedWidth() {
+        this._renderedViewLine?.resetCachedWidth();
+    }
 }
 /**
  * A rendered line which is guaranteed to contain only regular ASCII and is rendered with a monospace font.
@@ -272,6 +276,9 @@ class FastRenderedViewLine {
     }
     getWidthIsFast() {
         return (this.input.lineContent.length < 300 /* Constants.MaxMonospaceDistance */) || this._cachedWidth !== -1;
+    }
+    resetCachedWidth() {
+        this._cachedWidth = -1;
     }
     monospaceAssumptionsAreValid() {
         if (!this.domNode) {
@@ -380,6 +387,14 @@ class RenderedViewLine {
         }
         return true;
     }
+    resetCachedWidth() {
+        this._cachedWidth = -1;
+        if (this._pixelOffsetCache !== null) {
+            for (let column = 0, len = this._pixelOffsetCache.length; column < len; column++) {
+                this._pixelOffsetCache[column] = -1;
+            }
+        }
+    }
     /**
      * Visible ranges for a model range
      */
@@ -466,6 +481,24 @@ class RenderedViewLine {
             return this.getWidth(context);
         }
         const domPosition = this._characterMapping.getDomPosition(column);
+        if (this.input.useTwoCellFullwidthCharacters) {
+            const target = this._getReadingTarget(domNode);
+            // The first branch needs the left edge of the character to the right
+            if (isFullWidthCharacter(this.input.lineContent.charCodeAt(column - 1))) {
+                const r = RangeUtil.readHorizontalRangeForElement(target, domPosition.partIndex, context);
+                if (r) {
+                    return r.left;
+                }
+            }
+            // The second branch needs the right edge of the character to the left.
+            else if (isFullWidthCharacter(this.input.lineContent.charCodeAt(column - 2))) {
+                const previousDomPosition = this._characterMapping.getDomPosition(column - 1);
+                const r = RangeUtil.readHorizontalRangeForElement(target, previousDomPosition.partIndex, context);
+                if (r) {
+                    return r.left + r.width;
+                }
+            }
+        }
         const r = RangeUtil.readHorizontalRanges(this._getReadingTarget(domNode), domPosition.partIndex, domPosition.charIndex, domPosition.partIndex, domPosition.charIndex, context);
         if (!r || r.length === 0) {
             return -1;

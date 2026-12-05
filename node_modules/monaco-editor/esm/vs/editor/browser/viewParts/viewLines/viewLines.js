@@ -75,11 +75,11 @@ class ViewLines extends ViewPart {
         const conf = this._context.configuration;
         const options = this._context.configuration.options;
         const fontInfo = options.get(59 /* EditorOption.fontInfo */);
-        const wrappingInfo = options.get(166 /* EditorOption.wrappingInfo */);
+        const wrappingInfo = options.get(170 /* EditorOption.wrappingInfo */);
         this._lineHeight = options.get(75 /* EditorOption.lineHeight */);
         this._typicalHalfwidthCharacterWidth = fontInfo.typicalHalfwidthCharacterWidth;
         this._isViewportWrapping = wrappingInfo.isViewportWrapping;
-        this._revealHorizontalRightPadding = options.get(114 /* EditorOption.revealHorizontalRightPadding */);
+        this._revealHorizontalRightPadding = options.get(116 /* EditorOption.revealHorizontalRightPadding */);
         this._cursorSurroundingLines = options.get(35 /* EditorOption.cursorSurroundingLines */);
         this._cursorSurroundingLinesStyle = options.get(36 /* EditorOption.cursorSurroundingLinesStyle */);
         this._canUseLayerHinting = !options.get(39 /* EditorOption.disableLayerHinting */);
@@ -104,8 +104,8 @@ class ViewLines extends ViewPart {
         this._lastRenderedData = new LastRenderedData();
         this._horizontalRevealRequest = null;
         // sticky scroll widget
-        this._stickyScrollEnabled = options.get(131 /* EditorOption.stickyScroll */).enabled;
-        this._maxNumberStickyLines = options.get(131 /* EditorOption.stickyScroll */).maxLineCount;
+        this._stickyScrollEnabled = options.get(134 /* EditorOption.stickyScroll */).enabled;
+        this._maxNumberStickyLines = options.get(134 /* EditorOption.stickyScroll */).maxLineCount;
     }
     dispose() {
         this._asyncUpdateLineWidths.dispose();
@@ -118,25 +118,25 @@ class ViewLines extends ViewPart {
     // ---- begin view event handlers
     onConfigurationChanged(e) {
         this._visibleLines.onConfigurationChanged(e);
-        if (e.hasChanged(166 /* EditorOption.wrappingInfo */)) {
+        if (e.hasChanged(170 /* EditorOption.wrappingInfo */)) {
             this._maxLineWidth = 0;
         }
         const options = this._context.configuration.options;
         const fontInfo = options.get(59 /* EditorOption.fontInfo */);
-        const wrappingInfo = options.get(166 /* EditorOption.wrappingInfo */);
+        const wrappingInfo = options.get(170 /* EditorOption.wrappingInfo */);
         this._lineHeight = options.get(75 /* EditorOption.lineHeight */);
         this._typicalHalfwidthCharacterWidth = fontInfo.typicalHalfwidthCharacterWidth;
         this._isViewportWrapping = wrappingInfo.isViewportWrapping;
-        this._revealHorizontalRightPadding = options.get(114 /* EditorOption.revealHorizontalRightPadding */);
+        this._revealHorizontalRightPadding = options.get(116 /* EditorOption.revealHorizontalRightPadding */);
         this._cursorSurroundingLines = options.get(35 /* EditorOption.cursorSurroundingLines */);
         this._cursorSurroundingLinesStyle = options.get(36 /* EditorOption.cursorSurroundingLinesStyle */);
         this._canUseLayerHinting = !options.get(39 /* EditorOption.disableLayerHinting */);
         // sticky scroll
-        this._stickyScrollEnabled = options.get(131 /* EditorOption.stickyScroll */).enabled;
-        this._maxNumberStickyLines = options.get(131 /* EditorOption.stickyScroll */).maxLineCount;
+        this._stickyScrollEnabled = options.get(134 /* EditorOption.stickyScroll */).enabled;
+        this._maxNumberStickyLines = options.get(134 /* EditorOption.stickyScroll */).maxLineCount;
         applyFontInfo(this.domNode, fontInfo);
         this._onOptionsMaybeChanged();
-        if (e.hasChanged(165 /* EditorOption.layoutInfo */)) {
+        if (e.hasChanged(169 /* EditorOption.layoutInfo */)) {
             this._maxLineWidth = 0;
         }
         return true;
@@ -166,12 +166,10 @@ class ViewLines extends ViewPart {
         return r;
     }
     onDecorationsChanged(e) {
-        {
-            const rendStartLineNumber = this._visibleLines.getStartLineNumber();
-            const rendEndLineNumber = this._visibleLines.getEndLineNumber();
-            for (let lineNumber = rendStartLineNumber; lineNumber <= rendEndLineNumber; lineNumber++) {
-                this._visibleLines.getVisibleLine(lineNumber).onDecorationsChanged();
-            }
+        const rendStartLineNumber = this._visibleLines.getStartLineNumber();
+        const rendEndLineNumber = this._visibleLines.getEndLineNumber();
+        for (let lineNumber = rendStartLineNumber; lineNumber <= rendEndLineNumber; lineNumber++) {
+            this._visibleLines.getVisibleLine(lineNumber).onDecorationsChanged();
         }
         return true;
     }
@@ -237,7 +235,7 @@ class ViewLines extends ViewPart {
             }
         }
         this.domNode.setWidth(e.scrollWidth);
-        return this._visibleLines.onScrollChanged(e) || true;
+        return this._visibleLines.onScrollChanged(e) || e.scrollTopChanged || e.scrollLeftChanged;
     }
     onTokensChanged(e) {
         return this._visibleLines.onTokensChanged(e);
@@ -318,12 +316,14 @@ class ViewLines extends ViewPart {
         this._updateLineWidthsSlowIfDomDidLayout(context);
         return result;
     }
-    linesVisibleRangesForRange(_range, includeNewLines) {
-        if (this.shouldRender()) {
-            // Cannot read from the DOM because it is dirty
-            // i.e. the model & the dom are out of sync, so I'd be reading something stale
-            return null;
+    resetLineWidthCaches() {
+        const rendStartLineNumber = this._visibleLines.getStartLineNumber();
+        const rendEndLineNumber = this._visibleLines.getEndLineNumber();
+        for (let lineNumber = rendStartLineNumber; lineNumber <= rendEndLineNumber; lineNumber++) {
+            this._visibleLines.getVisibleLine(lineNumber).resetCachedWidth();
         }
+    }
+    linesVisibleRangesForRange(_range, includeNewLines) {
         const originalEndLineNumber = _range.endLineNumber;
         const range = Range.intersectRanges(_range, this._lastRenderedData.getCurrentVisibleRange());
         if (!range) {
@@ -370,11 +370,6 @@ class ViewLines extends ViewPart {
         return visibleRanges;
     }
     _visibleRangesForLineRange(lineNumber, startColumn, endColumn) {
-        if (this.shouldRender()) {
-            // Cannot read from the DOM because it is dirty
-            // i.e. the model & the dom are out of sync, so I'd be reading something stale
-            return null;
-        }
         if (lineNumber < this._visibleLines.getStartLineNumber() || lineNumber > this._visibleLines.getEndLineNumber()) {
             return null;
         }
@@ -417,7 +412,7 @@ class ViewLines extends ViewPart {
             // only proceed if we just did a layout
             return;
         }
-        if (this._asyncUpdateLineWidths.isScheduled()) {
+        if (!this._asyncUpdateLineWidths.isScheduled()) {
             // reading widths is not scheduled => widths are up-to-date
             return;
         }
@@ -537,6 +532,10 @@ class ViewLines extends ViewPart {
     }
     // --- width
     _ensureMaxLineWidth(lineWidth) {
+        // When GPU rendering is enabled, ViewLinesGpu handles max line width tracking
+        if (this._viewLineOptions.useGpu) {
+            return;
+        }
         const iLineWidth = Math.ceil(lineWidth);
         if (this._maxLineWidth < iLineWidth) {
             this._maxLineWidth = iLineWidth;
@@ -636,7 +635,7 @@ class ViewLines extends ViewPart {
     }
     _computeScrollLeftToReveal(horizontalRevealRequest) {
         const viewport = this._context.viewLayout.getCurrentViewport();
-        const layoutInfo = this._context.configuration.options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = this._context.configuration.options.get(169 /* EditorOption.layoutInfo */);
         const viewportStartX = viewport.left;
         const viewportEndX = viewportStartX + viewport.width - layoutInfo.verticalScrollbarWidth;
         let boxStartX = 1073741824 /* Constants.MAX_SAFE_SMALL_INTEGER */;

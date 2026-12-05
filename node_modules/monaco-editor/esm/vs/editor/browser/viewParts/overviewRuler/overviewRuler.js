@@ -25,7 +25,7 @@ class OverviewRuler extends ViewEventHandler {
         this._zoneManager.setDOMHeight(0);
         this._zoneManager.setOuterHeight(this._context.viewLayout.getScrollHeight());
         this._zoneManager.setLineHeight(options.get(75 /* EditorOption.lineHeight */));
-        this._zoneManager.setPixelRatio(options.get(163 /* EditorOption.pixelRatio */));
+        this._zoneManager.setPixelRatio(options.get(167 /* EditorOption.pixelRatio */));
         this._context.addEventHandler(this);
     }
     dispose() {
@@ -39,8 +39,8 @@ class OverviewRuler extends ViewEventHandler {
             this._zoneManager.setLineHeight(options.get(75 /* EditorOption.lineHeight */));
             this._render();
         }
-        if (e.hasChanged(163 /* EditorOption.pixelRatio */)) {
-            this._zoneManager.setPixelRatio(options.get(163 /* EditorOption.pixelRatio */));
+        if (e.hasChanged(167 /* EditorOption.pixelRatio */)) {
+            this._zoneManager.setPixelRatio(options.get(167 /* EditorOption.pixelRatio */));
             this._domNode.setWidth(this._zoneManager.getDOMWidth());
             this._domNode.setHeight(this._zoneManager.getDOMHeight());
             this._domNode.domNode.width = this._zoneManager.getCanvasWidth();
@@ -102,7 +102,7 @@ class OverviewRuler extends ViewEventHandler {
         return true;
     }
     _renderOneLane(ctx, colorZones, id2Color, width) {
-        let currentColorId = 0;
+        let currentColorId = 0; // will never match a real color id which is > 0
         let currentFrom = 0;
         let currentTo = 0;
         for (const zone of colorZones) {
@@ -110,7 +110,9 @@ class OverviewRuler extends ViewEventHandler {
             const zoneFrom = zone.from;
             const zoneTo = zone.to;
             if (zoneColorId !== currentColorId) {
-                ctx.fillRect(0, currentFrom, width, currentTo - currentFrom);
+                if (currentColorId !== 0) {
+                    ctx.fillRect(0, currentFrom, width, currentTo - currentFrom);
+                }
                 currentColorId = zoneColorId;
                 ctx.fillStyle = id2Color[currentColorId];
                 currentFrom = zoneFrom;

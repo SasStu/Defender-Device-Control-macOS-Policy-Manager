@@ -2,7 +2,7 @@ import './iconlabel.css';
 import { append, $, isHTMLElement, isAncestor, after } from '../../dom.js';
 import { asCSSUrl } from '../../cssValue.js';
 import { HighlightedLabel } from '../highlightedlabel/highlightedLabel.js';
-import { Disposable } from '../../../common/lifecycle.js';
+import { Disposable, DisposableStore } from '../../../common/lifecycle.js';
 import { equals } from '../../../common/objects.js';
 import { Range } from '../../../common/range.js';
 import { getDefaultHoverDelegate } from '../hover/hoverDelegateFactory.js';
@@ -82,6 +82,9 @@ class IconLabel extends Disposable {
             if (options.strikethrough) {
                 labelClasses.push('strikethrough');
             }
+            if (options.iconColor) {
+                labelClasses.push('colored-icon');
+            }
             if (options.disabledCommand) {
                 containerClasses.push('disabled');
             }
@@ -94,7 +97,7 @@ class IconLabel extends Disposable {
                 }
             }
         }
-        // eslint-disable-next-line no-restricted-syntax
+        // eslint-disable-next-line eslint-js/no-restricted-syntax
         const existingIconNode = this.domNode.element.querySelector('.monaco-icon-label-iconpath');
         if (options?.iconPath) {
             let iconNode;
@@ -111,6 +114,7 @@ class IconLabel extends Disposable {
                 iconNode.style.backgroundImage = '';
             }
             else {
+                iconNode.className = 'monaco-icon-label-iconpath';
                 iconNode.style.backgroundImage = asCSSUrl(options?.iconPath);
             }
             iconNode.style.backgroundRepeat = 'no-repeat';
@@ -121,6 +125,12 @@ class IconLabel extends Disposable {
             existingIconNode.remove();
         }
         this.domNode.classNames = labelClasses;
+        if (options?.iconColor) {
+            this.domNode.element.style.setProperty('--monaco-icon-label-icon-color', options.iconColor);
+        }
+        else {
+            this.domNode.element.style.removeProperty('--monaco-icon-label-icon-color');
+        }
         this.domNode.element.setAttribute('aria-label', ariaLabel);
         this.labelContainer.classList.value = '';
         this.labelContainer.classList.add(...containerClasses);
@@ -250,6 +260,7 @@ class LabelWithHighlights extends Disposable {
         this.supportIcons = supportIcons;
         this.label = undefined;
         this.singleLabel = undefined;
+        this._labelDisposables = this._register(new DisposableStore());
     }
     setLabel(label, options) {
         if (this.label === label && equals(this.options, options)) {
@@ -261,13 +272,15 @@ class LabelWithHighlights extends Disposable {
         const supportIcons = options?.supportIcons ?? this.supportIcons;
         if (typeof label === 'string') {
             if (!this.singleLabel) {
+                this._labelDisposables.clear();
                 this.container.textContent = '';
                 this.container.classList.remove('multiple');
-                this.singleLabel = this._register(new HighlightedLabel(append(this.container, $('a.label-name', { id: options?.domId }))));
+                this.singleLabel = this._labelDisposables.add(new HighlightedLabel(append(this.container, $('a.label-name', { id: options?.domId }))));
             }
             this.singleLabel.set(label, options?.matches, undefined, options?.labelEscapeNewLines, supportIcons);
         }
         else {
+            this._labelDisposables.clear();
             this.container.textContent = '';
             this.container.classList.add('multiple');
             this.singleLabel = undefined;
@@ -278,7 +291,7 @@ class LabelWithHighlights extends Disposable {
                 const m = matches ? matches[i] : undefined;
                 const id = options?.domId && `${options?.domId}_${i}`;
                 const name = $('a.label-name', { id, 'data-icon-label-count': label.length, 'data-icon-label-index': i, 'role': 'treeitem' });
-                const highlightedLabel = this._register(new HighlightedLabel(append(this.container, name)));
+                const highlightedLabel = this._labelDisposables.add(new HighlightedLabel(append(this.container, name)));
                 highlightedLabel.set(l, m, undefined, options?.labelEscapeNewLines, supportIcons);
                 if (i < label.length - 1) {
                     append(name, $('span.label-separator', undefined, separator));

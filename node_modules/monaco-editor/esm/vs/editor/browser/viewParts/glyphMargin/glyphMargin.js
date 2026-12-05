@@ -74,8 +74,7 @@ class DedupOverlay extends DynamicViewOverlay {
         });
         let prevClassName = null;
         let prevEndLineIndex = 0;
-        for (let i = 0, len = decorations.length; i < len; i++) {
-            const d = decorations[i];
+        for (const d of decorations) {
             const className = d.className;
             const zIndex = d.zIndex;
             let startLineIndex = Math.max(d.startLineNumber, visibleStartLineNumber) - visibleStartLineNumber;
@@ -89,8 +88,8 @@ class DedupOverlay extends DynamicViewOverlay {
                 prevClassName = className;
                 prevEndLineIndex = endLineIndex;
             }
-            for (let i = startLineIndex; i <= prevEndLineIndex; i++) {
-                output[i].add(new LineDecorationToRender(className, zIndex, d.tooltip));
+            for (let lineIndex = startLineIndex; lineIndex <= prevEndLineIndex; lineIndex++) {
+                output[lineIndex].add(new LineDecorationToRender(className, zIndex, d.tooltip));
             }
         }
         return output;
@@ -102,7 +101,7 @@ class GlyphMarginWidgets extends ViewPart {
         this._widgets = {};
         this._context = context;
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this.domNode = createFastDomNode(document.createElement('div'));
         this.domNode.setClassName('glyph-margin-widgets');
         this.domNode.setPosition('absolute');
@@ -118,6 +117,13 @@ class GlyphMarginWidgets extends ViewPart {
     dispose() {
         this._managedDomNodes = [];
         this._decorationGlyphsToRender = [];
+        // Widgets outlive the view, so detach their dom nodes to not keep this view's DOM alive (#146841)
+        for (const widgetData of Object.values(this._widgets)) {
+            const domNode = widgetData.domNode.domNode;
+            if (domNode.parentElement === this.domNode.domNode) {
+                domNode.remove();
+            }
+        }
         this._widgets = {};
         super.dispose();
     }
@@ -127,7 +133,7 @@ class GlyphMarginWidgets extends ViewPart {
     // --- begin event handlers
     onConfigurationChanged(e) {
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this._lineHeight = options.get(75 /* EditorOption.lineHeight */);
         this._glyphMargin = options.get(66 /* EditorOption.glyphMargin */);
         this._glyphMarginLeft = layoutInfo.glyphMarginLeft;

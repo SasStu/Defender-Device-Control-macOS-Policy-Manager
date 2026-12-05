@@ -1,15 +1,45 @@
 import { isWindows } from '../../../../base/common/platform.js';
 import { Mimes } from '../../../../base/common/mime.js';
+import { generateUuid } from '../../../../base/common/uuid.js';
+import { getPathForFile } from '../../../../platform/dnd/browser/dnd.js';
+import { toExternalVSDataTransfer } from '../../dataTransfer.js';
 
+function generateDataToCopyAndStoreInMemory(viewModel, id, isFirefox) {
+    const { dataToCopy, metadata } = generateDataToCopy(viewModel);
+    storeMetadataInMemory(dataToCopy.text, metadata, isFirefox);
+    return { dataToCopy, metadata };
+}
+function storeMetadataInMemory(textToCopy, metadata, isFirefox) {
+    InMemoryClipboardMetadataManager.INSTANCE.set(
+    // When writing "LINE\r\n" to the clipboard and then pasting,
+    // Firefox pastes "LINE\n", so let's work around this quirk
+    (isFirefox ? textToCopy.replace(/\r\n/g, '\n') : textToCopy), metadata);
+}
+function generateDataToCopy(viewModel) {
+    const emptySelectionClipboard = viewModel.getEditorOption(45 /* EditorOption.emptySelectionClipboard */);
+    const copyWithSyntaxHighlighting = viewModel.getEditorOption(31 /* EditorOption.copyWithSyntaxHighlighting */);
+    const selections = viewModel.getCursorStates().map(cursorState => cursorState.modelState.selection);
+    const dataToCopy = getDataToCopy(viewModel, selections, emptySelectionClipboard, copyWithSyntaxHighlighting);
+    const metadata = {
+        version: 1,
+        id: generateUuid(),
+        isFromEmptySelection: dataToCopy.isFromEmptySelection,
+        isBlock: dataToCopy.isBlock,
+        multicursorText: dataToCopy.multicursorText,
+        mode: dataToCopy.mode
+    };
+    return { dataToCopy, metadata };
+}
 function getDataToCopy(viewModel, modelSelections, emptySelectionClipboard, copyWithSyntaxHighlighting) {
-    const rawTextToCopy = viewModel.getPlainTextToCopy(modelSelections, emptySelectionClipboard, isWindows);
+    const isBlock = viewModel.getCursorColumnSelectData().isReal;
+    const { sourceRanges, sourceText } = viewModel.getPlainTextToCopy(modelSelections, emptySelectionClipboard, isWindows);
     const newLineCharacter = viewModel.model.getEOL();
     const isFromEmptySelection = (emptySelectionClipboard && modelSelections.length === 1 && modelSelections[0].isEmpty());
-    const multicursorText = (Array.isArray(rawTextToCopy) ? rawTextToCopy : null);
-    const text = (Array.isArray(rawTextToCopy) ? rawTextToCopy.join(newLineCharacter) : rawTextToCopy);
+    const multicursorText = (Array.isArray(sourceText) ? sourceText : null);
+    const text = (Array.isArray(sourceText) ? sourceText.join(newLineCharacter) : sourceText);
     let html = undefined;
     let mode = null;
-    if (CopyOptions.forceCopyWithSyntaxHighlighting || (copyWithSyntaxHighlighting && text.length < 65536)) {
+    if (CopyOptions.forceCopyWithSyntaxHighlighting || (copyWithSyntaxHighlighting && sourceText.length < 65536)) {
         const richText = viewModel.getRichTextToCopy(modelSelections, emptySelectionClipboard);
         if (richText) {
             html = richText.html;
@@ -18,6 +48,8 @@ function getDataToCopy(viewModel, modelSelections, emptySelectionClipboard, copy
     }
     const dataToCopy = {
         isFromEmptySelection,
+        isBlock,
+        sourceRanges,
         multicursorText,
         text,
         html,
@@ -48,10 +80,11 @@ class InMemoryClipboardMetadataManager {
     }
 }
 const CopyOptions = {
-    forceCopyWithSyntaxHighlighting: false
+    forceCopyWithSyntaxHighlighting: false,
+    electronBugWorkaroundCopyEventHasFired: false
 };
 const ClipboardEventUtils = {
-    getTextData(clipboardData) {
+    getTextData(clipboardData, getFilePath) {
         const text = clipboardData.getData(Mimes.text);
         let metadata = null;
         const rawmetadata = clipboardData.getData('vscode-editor-data');
@@ -67,9 +100,11 @@ const ClipboardEventUtils = {
             }
         }
         if (text.length === 0 && metadata === null && clipboardData.files.length > 0) {
-            // no textual data pasted, generate text from file names
+            // No textual data pasted. This is what Chromium does when files copied in a file manager are pasted:
+            // it only exposes the files and withholds the text (which on Linux contains their full paths).
+            // Generate text from the file paths, or from the file names when the paths are not available (e.g. web).
             const files = Array.prototype.slice.call(clipboardData.files, 0);
-            return [files.map(file => file.name).join('\n'), null];
+            return [files.map(file => getFilePath(file) || file.name).join('\n'), null];
         }
         return [text, metadata];
     },
@@ -81,5 +116,63 @@ const ClipboardEventUtils = {
         clipboardData.setData('vscode-editor-data', JSON.stringify(metadata));
     }
 };
+/**
+ * Creates an IClipboardCopyEvent from a DOM ClipboardEvent.
+ */
+function createClipboardCopyEvent(e, isCut, context, logService, isFirefox) {
+    const { dataToCopy, metadata } = generateDataToCopy(context.viewModel);
+    let handled = false;
+    return {
+        isCut,
+        clipboardData: {
+            setData: (type, value) => {
+                e.clipboardData?.setData(type, value);
+            },
+        },
+        dataToCopy,
+        ensureClipboardGetsEditorData: () => {
+            e.preventDefault();
+            if (e.clipboardData) {
+                ClipboardEventUtils.setTextData(e.clipboardData, dataToCopy.text, dataToCopy.html, metadata);
+            }
+            storeMetadataInMemory(dataToCopy.text, metadata, isFirefox);
+            logService.trace('ensureClipboardGetsEditorSelection with id : ', metadata.id, ' with text.length: ', dataToCopy.text.length);
+        },
+        setHandled: () => {
+            handled = true;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        },
+        get isHandled() { return handled; },
+    };
+}
+/**
+ * Creates an IClipboardPasteEvent from a DOM ClipboardEvent.
+ */
+function createClipboardPasteEvent(e, getFilePath = getPathForFile) {
+    let handled = false;
+    let [text, metadata] = e.clipboardData ? ClipboardEventUtils.getTextData(e.clipboardData, getFilePath) : ['', null];
+    metadata = metadata || InMemoryClipboardMetadataManager.INSTANCE.get(text);
+    return {
+        clipboardData: createReadableClipboardData(e.clipboardData),
+        metadata,
+        text,
+        toExternalVSDataTransfer: () => e.clipboardData ? toExternalVSDataTransfer(e.clipboardData) : undefined,
+        browserEvent: e,
+        setHandled: () => {
+            handled = true;
+            e.preventDefault();
+            e.stopImmediatePropagation();
+        },
+        get isHandled() { return handled; },
+    };
+}
+function createReadableClipboardData(dataTransfer) {
+    return {
+        types: Array.from(dataTransfer?.types ?? []),
+        files: Array.prototype.slice.call(dataTransfer?.files ?? [], 0),
+        getData: (type) => dataTransfer?.getData(type) ?? '',
+    };
+}
 
-export { ClipboardEventUtils, CopyOptions, InMemoryClipboardMetadataManager, getDataToCopy };
+export { CopyOptions, InMemoryClipboardMetadataManager, createClipboardCopyEvent, createClipboardPasteEvent, createReadableClipboardData, generateDataToCopyAndStoreInMemory };

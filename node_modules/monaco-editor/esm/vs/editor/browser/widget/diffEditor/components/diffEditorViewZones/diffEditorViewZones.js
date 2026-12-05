@@ -18,8 +18,8 @@ import { IClipboardService } from '../../../../../../platform/clipboard/common/c
 import { IContextMenuService } from '../../../../../../platform/contextview/browser/contextView.js';
 import { Range } from '../../../../../common/core/range.js';
 import { InlineDecoration } from '../../../../../common/viewModel/inlineDecorations.js';
-import { observableFromEvent } from '../../../../../../base/common/observableInternal/observables/observableFromEvent.js';
 import { observableValue } from '../../../../../../base/common/observableInternal/observables/observableValue.js';
+import { observableFromEvent } from '../../../../../../base/common/observableInternal/observables/observableFromEvent.js';
 import { derived } from '../../../../../../base/common/observableInternal/observables/derived.js';
 import { autorun } from '../../../../../../base/common/observableInternal/reactions/autorun.js';
 
@@ -73,12 +73,12 @@ let DiffEditorViewZones = class DiffEditorViewZones extends Disposable {
             updateImmediately.schedule();
         } }));
         this._register(this._editors.original.onDidChangeConfiguration((args) => {
-            if (args.hasChanged(166 /* EditorOption.wrappingInfo */) || args.hasChanged(75 /* EditorOption.lineHeight */)) {
+            if (args.hasChanged(170 /* EditorOption.wrappingInfo */) || args.hasChanged(75 /* EditorOption.lineHeight */)) {
                 updateImmediately.schedule();
             }
         }));
         this._register(this._editors.modified.onDidChangeConfiguration((args) => {
-            if (args.hasChanged(166 /* EditorOption.wrappingInfo */) || args.hasChanged(75 /* EditorOption.lineHeight */)) {
+            if (args.hasChanged(170 /* EditorOption.wrappingInfo */) || args.hasChanged(75 /* EditorOption.lineHeight */)) {
                 updateImmediately.schedule();
             }
         }));
@@ -138,7 +138,15 @@ let DiffEditorViewZones = class DiffEditorViewZones extends Disposable {
                 });
             }
             const renderSideBySide = this._options.renderSideBySide.read(reader);
-            const deletedCodeLineBreaksComputer = !renderSideBySide ? this._editors.modified._getViewModel()?.createLineBreaksComputer() : undefined;
+            const context = {
+                getLineContent: (lineNumber) => {
+                    return this._editors.original.getModel().getLineContent(lineNumber);
+                },
+                getLineInjectedText: (lineNumber) => {
+                    return null;
+                }
+            };
+            const deletedCodeLineBreaksComputer = !renderSideBySide ? this._editors.modified._getViewModel()?.createLineBreaksComputer(context) : undefined;
             if (deletedCodeLineBreaksComputer) {
                 const originalModel = this._editors.original.getModel();
                 for (const a of alignmentsVal) {
@@ -150,7 +158,7 @@ let DiffEditorViewZones = class DiffEditorViewZones extends Disposable {
                             if (i > originalModel.getLineCount()) {
                                 return { orig: origViewZones, mod: modViewZones };
                             }
-                            deletedCodeLineBreaksComputer?.addRequest(originalModel.getLineContent(i), null, null);
+                            deletedCodeLineBreaksComputer?.addRequest(i, null);
                         }
                     }
                 }
@@ -490,7 +498,7 @@ function computeRangeAlignment(originalEditor, modifiedEditor, diffs, originalEd
 function getAdditionalLineHeights(editor, viewZonesToIgnore) {
     const viewZoneHeights = [];
     const wrappingZoneHeights = [];
-    const hasWrapping = editor.getOption(166 /* EditorOption.wrappingInfo */).wrappingColumn !== -1;
+    const hasWrapping = editor.getOption(170 /* EditorOption.wrappingInfo */).wrappingColumn !== -1;
     const coordinatesConverter = editor._getViewModel().coordinatesConverter;
     const editorLineHeight = editor.getOption(75 /* EditorOption.lineHeight */);
     if (hasWrapping) {

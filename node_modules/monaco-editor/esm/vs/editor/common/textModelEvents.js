@@ -8,6 +8,13 @@ class ModelRawFlush {
     }
 }
 /**
+ * Whether injected text takes up space on a line, either through its content or, when it is
+ * width-only (e.g. `{ content: '', widthInEm: 1 }`), through the horizontal space it reserves.
+ */
+function occupiesHorizontalSpace(options) {
+    return options.content.length > 0 || (options.widthInEm !== undefined && options.widthInEm > 0);
+}
+/**
  * Represents text injected on a line
  * @internal
  */
@@ -29,10 +36,10 @@ class LineInjectedText {
     static fromDecorations(decorations) {
         const result = [];
         for (const decoration of decorations) {
-            if (decoration.options.before && decoration.options.before.content.length > 0) {
+            if (decoration.options.before && occupiesHorizontalSpace(decoration.options.before)) {
                 result.push(new LineInjectedText(decoration.ownerId, decoration.range.startLineNumber, decoration.range.startColumn, decoration.options.before, 0));
             }
-            if (decoration.options.after && decoration.options.after.content.length > 0) {
+            if (decoration.options.after && occupiesHorizontalSpace(decoration.options.after)) {
                 result.push(new LineInjectedText(decoration.ownerId, decoration.range.endLineNumber, decoration.range.endColumn, decoration.options.after, 1));
             }
         }
@@ -45,6 +52,31 @@ class LineInjectedText {
             }
             return a.lineNumber - b.lineNumber;
         });
+        return result;
+    }
+    /**
+     * The ranges of `applyInjectedText(...)` that are rendered at a fixed width. Width-only injected
+     * text produces an empty range (`startOffset === endOffset`) which reserves horizontal space
+     * without covering any character.
+     *
+     * `injectedTexts` must be sorted by column, which is what `fromDecorations` produces and what
+     * `applyInjectedText` already requires. The result is then sorted by `startOffset` and never
+     * overlaps: injections at the same column are laid out one after the other, so only an injection
+     * with empty content leaves the next one starting at the same offset.
+     */
+    static getFixedWidthInjectedTextRanges(injectedTexts) {
+        const result = [];
+        let injectedTextLength = 0;
+        for (const injectedText of injectedTexts ?? []) {
+            const length = injectedText.options.content.length;
+            const startOffset = injectedText.column - 1 + injectedTextLength;
+            const endOffset = startOffset + length;
+            const widthInEm = injectedText.options.widthInEm;
+            if (widthInEm !== undefined) {
+                result.push({ startOffset, endOffset, widthInEm });
+            }
+            injectedTextLength += length;
+        }
         return result;
     }
     constructor(ownerId, lineNumber, column, options, order) {
@@ -60,11 +92,10 @@ class LineInjectedText {
  * @internal
  */
 class ModelRawLineChanged {
-    constructor(lineNumber, detail, injectedText) {
+    constructor(lineNumber, lineNumberPostEdit) {
         this.changeType = 2 /* RawContentChangedType.LineChanged */;
         this.lineNumber = lineNumber;
-        this.detail = detail;
-        this.injectedText = injectedText;
+        this.lineNumberPostEdit = lineNumberPostEdit;
     }
 }
 /**
@@ -72,11 +103,11 @@ class ModelRawLineChanged {
  * @internal
  */
 class ModelLineHeightChanged {
-    constructor(ownerId, decorationId, lineNumber, lineHeight) {
+    constructor(ownerId, decorationId, lineNumber, lineHeightMultiplier) {
         this.ownerId = ownerId;
         this.decorationId = decorationId;
         this.lineNumber = lineNumber;
-        this.lineHeight = lineHeight;
+        this.lineHeightMultiplier = lineHeightMultiplier;
     }
 }
 /**
@@ -94,10 +125,11 @@ class ModelFontChanged {
  * @internal
  */
 class ModelRawLinesDeleted {
-    constructor(fromLineNumber, toLineNumber) {
+    constructor(fromLineNumber, toLineNumber, lastUntouchedLinePostEdit) {
         this.changeType = 3 /* RawContentChangedType.LinesDeleted */;
         this.fromLineNumber = fromLineNumber;
         this.toLineNumber = toLineNumber;
+        this.lastUntouchedLinePostEdit = lastUntouchedLinePostEdit;
     }
 }
 /**
@@ -105,12 +137,23 @@ class ModelRawLinesDeleted {
  * @internal
  */
 class ModelRawLinesInserted {
-    constructor(fromLineNumber, toLineNumber, detail, injectedTexts) {
+    /**
+     * `toLineNumber` - `fromLineNumber` + 1 denotes the number of lines that were inserted
+     */
+    get toLineNumber() {
+        return this.fromLineNumber + this.count - 1;
+    }
+    /**
+     * The actual end line number of the insertion in the updated buffer.
+     */
+    get toLineNumberPostEdit() {
+        return this.fromLineNumberPostEdit + this.count - 1;
+    }
+    constructor(fromLineNumber, fromLineNumberPostEdit, count) {
         this.changeType = 4 /* RawContentChangedType.LinesInserted */;
-        this.injectedTexts = injectedTexts;
         this.fromLineNumber = fromLineNumber;
-        this.toLineNumber = toLineNumber;
-        this.detail = detail;
+        this.fromLineNumberPostEdit = fromLineNumberPostEdit;
+        this.count = count;
     }
 }
 /**

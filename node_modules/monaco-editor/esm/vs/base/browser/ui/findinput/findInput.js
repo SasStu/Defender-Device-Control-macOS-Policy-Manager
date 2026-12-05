@@ -1,5 +1,5 @@
-import { EventHelper, addDisposableListener } from '../../dom.js';
-import { RegexToggle, WholeWordsToggle, CaseSensitiveToggle } from './findInputToggles.js';
+import { addDisposableListener } from '../../dom.js';
+import { RegexToggle, WholeWordsToggle, CaseSensitiveToggle, navigateToggles } from './findInputToggles.js';
 import { HistoryInputBox } from '../inputbox/inputBox.js';
 import { Widget } from '../widget.js';
 import { Emitter } from '../../../common/event.js';
@@ -55,7 +55,10 @@ class FindInput extends Widget {
             flexibleWidth,
             flexibleMaxHeight,
             inputBoxStyles: options.inputBoxStyles,
-            history: options.history
+            history: options.history,
+            actions: options.actions,
+            actionViewItemProvider: options.actionViewItemProvider,
+            hideHoverOnValueChange: options.hideHoverOnValueChange
         }));
         if (this.showCommonFindToggles) {
             const hoverLifecycleOptions = options?.hoverLifecycleOptions || { groupId: 'find-input' };
@@ -105,33 +108,8 @@ class FindInput extends Widget {
                 this._onCaseSensitiveKeyDown.fire(e);
             }));
             // Arrow-Key support to navigate between options
-            const indexes = [this.caseSensitive.domNode, this.wholeWords.domNode, this.regex.domNode];
             this.onkeydown(this.domNode, (event) => {
-                if (event.equals(15 /* KeyCode.LeftArrow */) || event.equals(17 /* KeyCode.RightArrow */) || event.equals(9 /* KeyCode.Escape */)) {
-                    const index = indexes.indexOf(this.domNode.ownerDocument.activeElement);
-                    if (index >= 0) {
-                        let newIndex = -1;
-                        if (event.equals(17 /* KeyCode.RightArrow */)) {
-                            newIndex = (index + 1) % indexes.length;
-                        }
-                        else if (event.equals(15 /* KeyCode.LeftArrow */)) {
-                            if (index === 0) {
-                                newIndex = indexes.length - 1;
-                            }
-                            else {
-                                newIndex = index - 1;
-                            }
-                        }
-                        if (event.equals(9 /* KeyCode.Escape */)) {
-                            indexes[index].blur();
-                            this.inputBox.focus();
-                        }
-                        else if (newIndex >= 0) {
-                            indexes[newIndex].focus();
-                        }
-                        EventHelper.stop(event, true);
-                    }
-                }
+                navigateToggles(event, this.domNode, () => this.getToggleDomNodes(), () => this.inputBox.focus());
             });
         }
         this.controls = document.createElement('div');
@@ -156,11 +134,11 @@ class FindInput extends Widget {
         }));
         this._register(addDisposableListener(this.inputBox.inputElement, 'compositionend', (e) => {
             this.imeSessionInProgress = false;
-            this._onInput.fire();
+            this._onInput.fire({ fromCompositionEnd: true });
         }));
         this.onkeydown(this.inputBox.inputElement, (e) => this._onKeyDown.fire(e));
         this.onkeyup(this.inputBox.inputElement, (e) => this._onKeyUp.fire(e));
-        this.oninput(this.inputBox.inputElement, (e) => this._onInput.fire());
+        this.oninput(this.inputBox.inputElement, (e) => this._onInput.fire({ fromCompositionEnd: false }));
         this.onmousedown(this.inputBox.inputElement, (e) => this._onMouseDown.fire(e));
     }
     get onDidChange() {
@@ -223,15 +201,32 @@ class FindInput extends Widget {
         }
         this.updateInputBoxPadding();
     }
+    getToggleDomNodes() {
+        const nodes = [];
+        if (this.caseSensitive) {
+            nodes.push(this.caseSensitive.domNode);
+        }
+        if (this.wholeWords) {
+            nodes.push(this.wholeWords.domNode);
+        }
+        if (this.regex) {
+            nodes.push(this.regex.domNode);
+        }
+        for (const toggle of this.additionalToggles) {
+            nodes.push(toggle.domNode);
+        }
+        return nodes;
+    }
+    setActions(actions, actionViewItemProvider) {
+        this.inputBox.setActions(actions, actionViewItemProvider);
+        this.updateInputBoxPadding();
+    }
     updateInputBoxPadding(controlsHidden = false) {
-        if (controlsHidden) {
-            this.inputBox.paddingRight = 0;
-        }
-        else {
-            this.inputBox.paddingRight =
-                ((this.caseSensitive?.width() ?? 0) + (this.wholeWords?.width() ?? 0) + (this.regex?.width() ?? 0))
-                    + this.additionalToggles.reduce((r, t) => r + t.width(), 0);
-        }
+        const togglesWidth = controlsHidden
+            ? 0
+            : ((this.caseSensitive?.width() ?? 0) + (this.wholeWords?.width() ?? 0) + (this.regex?.width() ?? 0))
+                + this.additionalToggles.reduce((r, t) => r + t.width(), 0);
+        this.inputBox.paddingRight = togglesWidth + this.inputBox.actionsWidth;
     }
     getValue() {
         return this.inputBox.value;

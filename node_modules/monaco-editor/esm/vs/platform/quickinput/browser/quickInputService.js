@@ -9,19 +9,23 @@ import { getListStyles, defaultKeybindingLabelStyles, defaultProgressBarStyles, 
 import { asCssVariable } from '../../theme/common/colorUtils.js';
 import { activeContrastBorder } from '../../theme/common/colors/baseColors.js';
 import '../../theme/common/colors/chartsColors.js';
+import '../../theme/common/colors/confettiColors.js';
 import { widgetShadow, widgetBorder } from '../../theme/common/colors/editorColors.js';
 import '../../theme/common/colors/inputColors.js';
 import '../../theme/common/colors/listColors.js';
 import '../../theme/common/colors/menuColors.js';
 import '../../theme/common/colors/minimapColors.js';
 import '../../theme/common/colors/miscColors.js';
-import { pickerGroupForeground, pickerGroupBorder, quickInputBackground, quickInputListFocusBackground, quickInputListFocusIconForeground, quickInputListFocusForeground, quickInputTitleBackground, quickInputForeground } from '../../theme/common/colors/quickpickColors.js';
+import { pickerGroupForeground, pickerGroupBorder, quickInputBackground, quickInputListFocusForeground, quickInputListFocusBackground, quickInputListFocusIconForeground, quickInputTitleBackground, quickInputForeground } from '../../theme/common/colors/quickpickColors.js';
 import '../../theme/common/colors/searchColors.js';
 import { IThemeService, Themable } from '../../theme/common/themeService.js';
 import { QuickInputHoverDelegate } from './quickInput.js';
 import { QuickInputController } from './quickInputController.js';
 import { IConfigurationService } from '../../configuration/common/configuration.js';
 import { getWindow } from '../../../base/browser/dom.js';
+import '../../../base/common/observableInternal/index.js';
+import { observableValue } from '../../../base/common/observableInternal/observables/observableValue.js';
+import { autorun } from '../../../base/common/observableInternal/reactions/autorun.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -51,12 +55,14 @@ let QuickInputService = class QuickInputService extends Themable {
         }
         return this._quickAccess;
     }
-    constructor(instantiationService, contextKeyService, themeService, layoutService, configurationService) {
+    constructor(instantiationService, contextKeyService, themeService, layoutService, configurationService, openerService) {
         super(themeService);
         this.instantiationService = instantiationService;
         this.contextKeyService = contextKeyService;
         this.layoutService = layoutService;
         this.configurationService = configurationService;
+        this.openerService = openerService;
+        this._alignment = observableValue(this, 'top');
         this._onShow = this._register(new Emitter());
         this._onHide = this._register(new Emitter());
         this.contexts = new Map();
@@ -69,11 +75,7 @@ let QuickInputService = class QuickInputService extends Themable {
             backKeybindingLabel: () => undefined,
             setContextKey: (id) => this.setContextKey(id),
             linkOpenerDelegate: (content) => {
-                // HACK: https://github.com/microsoft/vscode/issues/173691
-                this.instantiationService.invokeFunction(accessor => {
-                    const openerService = accessor.get(IOpenerService);
-                    openerService.open(content, { allowCommands: true, fromUserGesture: true });
-                });
+                this.openerService.open(content, { allowCommands: true, fromUserGesture: true });
             },
             returnFocus: () => host.focus(),
             styles: this.computeStyles(),
@@ -104,6 +106,10 @@ let QuickInputService = class QuickInputService extends Themable {
         this._register(controller.onHide(() => {
             this.resetContextKeys();
             this._onHide.fire();
+        }));
+        // Mirror alignment from controller
+        this._register(autorun(reader => {
+            this._alignment.set(controller.alignment.read(reader), undefined);
         }));
         return controller;
     }
@@ -142,6 +148,9 @@ let QuickInputService = class QuickInputService extends Themable {
     createInputBox() {
         return this.controller.createInputBox();
     }
+    toggle() {
+        this.controller.toggle();
+    }
     toggleHover() {
         if (this.hasController) {
             this.controller.toggleHover();
@@ -171,10 +180,17 @@ let QuickInputService = class QuickInputService extends Themable {
                 listBackground: quickInputBackground,
                 listFocusBackground: quickInputListFocusBackground,
                 listFocusForeground: quickInputListFocusForeground,
+                listActiveSelectionBackground: quickInputListFocusBackground,
+                listActiveSelectionForeground: quickInputListFocusForeground,
+                listActiveSelectionIconForeground: quickInputListFocusIconForeground,
+                listFocusAndSelectionBackground: quickInputListFocusBackground,
+                listFocusAndSelectionForeground: quickInputListFocusForeground,
                 // Look like focused when inactive.
                 listInactiveFocusForeground: quickInputListFocusForeground,
                 listInactiveSelectionIconForeground: quickInputListFocusIconForeground,
                 listInactiveFocusBackground: quickInputListFocusBackground,
+                listInactiveSelectionBackground: quickInputListFocusBackground,
+                listInactiveSelectionForeground: quickInputListFocusForeground,
                 listFocusOutline: activeContrastBorder,
                 listInactiveFocusOutline: activeContrastBorder,
                 treeStickyScrollBackground: quickInputBackground,
@@ -191,7 +207,8 @@ QuickInputService = __decorate([
     __param(1, IContextKeyService),
     __param(2, IThemeService),
     __param(3, ILayoutService),
-    __param(4, IConfigurationService)
+    __param(4, IConfigurationService),
+    __param(5, IOpenerService)
 ], QuickInputService);
 
 export { QuickInputService };

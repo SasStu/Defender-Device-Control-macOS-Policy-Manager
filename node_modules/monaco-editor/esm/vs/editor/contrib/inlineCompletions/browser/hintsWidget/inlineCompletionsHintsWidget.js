@@ -22,14 +22,15 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
 import { IKeybindingService } from '../../../../../platform/keybinding/common/keybinding.js';
 import { ITelemetryService } from '../../../../../platform/telemetry/common/telemetry.js';
 import { registerIcon } from '../../../../../platform/theme/common/iconRegistry.js';
+import { getEditorMarkdownSanitizerConfig } from '../../../../browser/editorMarkdownSanitizer.js';
 import { Position } from '../../../../common/core/position.js';
 import { InlineCompletionTriggerKind } from '../../../../common/languages.js';
 import { showPreviousInlineSuggestionActionId, showNextInlineSuggestionActionId } from '../controller/commandIds.js';
 import './inlineCompletionsHintsWidget.css';
+import { observableFromEvent } from '../../../../../base/common/observableInternal/observables/observableFromEvent.js';
+import { autorun, autorunWithStore } from '../../../../../base/common/observableInternal/reactions/autorun.js';
 import { derivedObservableWithCache } from '../../../../../base/common/observableInternal/utils/utils.js';
 import { derived } from '../../../../../base/common/observableInternal/observables/derived.js';
-import { autorun, autorunWithStore } from '../../../../../base/common/observableInternal/reactions/autorun.js';
-import { observableFromEvent } from '../../../../../base/common/observableInternal/observables/observableFromEvent.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -101,8 +102,8 @@ let InlineCompletionsHintsWidget = class InlineCompletionsHintsWidget extends Di
 InlineCompletionsHintsWidget = __decorate([
     __param(2, IInstantiationService)
 ], InlineCompletionsHintsWidget);
-const inlineSuggestionHintsNextIcon = registerIcon('inline-suggestion-hints-next', Codicon.chevronRight, localize(1207, 'Icon for show next parameter hint.'));
-const inlineSuggestionHintsPreviousIcon = registerIcon('inline-suggestion-hints-previous', Codicon.chevronLeft, localize(1208, 'Icon for show previous parameter hint.'));
+const inlineSuggestionHintsNextIcon = registerIcon('inline-suggestion-hints-next', Codicon.chevronRight, localize(1279, 'Icon for show next parameter hint.'));
+const inlineSuggestionHintsPreviousIcon = registerIcon('inline-suggestion-hints-previous', Codicon.chevronLeft, localize(1280, 'Icon for show previous parameter hint.'));
 let InlineSuggestionHintsContentWidget = class InlineSuggestionHintsContentWidget extends Disposable {
     static { InlineSuggestionHintsContentWidget_1 = this; }
     static { this.hot = createHotClass(this); }
@@ -111,12 +112,7 @@ let InlineSuggestionHintsContentWidget = class InlineSuggestionHintsContentWidge
     static { this.id = 0; }
     createCommandAction(commandId, label, iconClassName) {
         const action = new Action(commandId, label, iconClassName, true, () => this._commandService.executeCommand(commandId));
-        const kb = this.keybindingService.lookupKeybinding(commandId, this._contextKeyService);
-        let tooltip = label;
-        if (kb) {
-            tooltip = localize(1209, '{0} ({1})', label, kb.getLabel());
-        }
-        action.tooltip = tooltip;
+        action.tooltip = this.keybindingService.appendKeybinding(label, commandId, this._contextKeyService);
         return action;
     }
     constructor(editor, withBorder, _position, _currentSuggestionIdx, _suggestionCount, _extraCommands, _warning, _relayout, _commandService, instantiationService, keybindingService, _contextKeyService, _menuService) {
@@ -144,7 +140,7 @@ let InlineSuggestionHintsContentWidget = class InlineSuggestionHintsContentWidge
             if (typeof warning.message === 'string') {
                 return warning.message;
             }
-            const markdownElement = reader.store.add(renderMarkdown(warning.message));
+            const markdownElement = reader.store.add(renderMarkdown(warning.message, { sanitizerConfig: getEditorMarkdownSanitizerConfig(this.editor) }));
             return markdownElement.element;
         });
         this._warningMessageNode = n.div({
@@ -162,9 +158,9 @@ let InlineSuggestionHintsContentWidget = class InlineSuggestionHintsContentWidge
             this._warningMessageNode.element,
             h('div@toolBar'),
         ]);
-        this.previousAction = this._register(this.createCommandAction(showPreviousInlineSuggestionActionId, localize(1210, 'Previous'), ThemeIcon.asClassName(inlineSuggestionHintsPreviousIcon)));
+        this.previousAction = this._register(this.createCommandAction(showPreviousInlineSuggestionActionId, localize(1281, 'Previous'), ThemeIcon.asClassName(inlineSuggestionHintsPreviousIcon)));
         this.availableSuggestionCountAction = this._register(new Action('inlineSuggestionHints.availableSuggestionCount', '', undefined, false));
-        this.nextAction = this._register(this.createCommandAction(showNextInlineSuggestionActionId, localize(1211, 'Next'), ThemeIcon.asClassName(inlineSuggestionHintsNextIcon)));
+        this.nextAction = this._register(this.createCommandAction(showNextInlineSuggestionActionId, localize(1282, 'Next'), ThemeIcon.asClassName(inlineSuggestionHintsNextIcon)));
         this.inlineCompletionsActionsMenus = this._register(this._menuService.createMenu(MenuId.InlineCompletionsActions, this._contextKeyService));
         this.clearAvailableSuggestionCountLabelDebounced = this._register(new RunOnceScheduler(() => {
             this.availableSuggestionCountAction.label = '';
@@ -235,9 +231,7 @@ let InlineSuggestionHintsContentWidget = class InlineSuggestionHintsContentWidge
                 enabled: true,
                 tooltip: c.command.tooltip || '',
                 label: c.command.title,
-                run: (event) => {
-                    return this._commandService.executeCommand(c.command.id);
-                },
+                run: () => this._commandService.executeCommand(c.command.id, ...(c.command.arguments ?? [])),
             }));
             for (const [_, group] of this.inlineCompletionsActionsMenus.getActions()) {
                 for (const action of group) {

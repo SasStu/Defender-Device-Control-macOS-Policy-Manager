@@ -1,6 +1,7 @@
 import './textAreaEditContext.css';
 import { localize } from '../../../../../nls.js';
 import { isSafari, isFirefox, isChrome, isAndroid } from '../../../../../base/browser/browser.js';
+import { $ } from '../../../../../base/browser/dom.js';
 import { createFastDomNode } from '../../../../../base/browser/fastDomNode.js';
 import { OS, isMacintosh } from '../../../../../base/common/platform.js';
 import { isHighSurrogate } from '../../../../../base/common/strings.js';
@@ -21,9 +22,9 @@ import { IInstantiationService } from '../../../../../platform/instantiation/com
 import { AbstractEditContext } from '../editContext.js';
 import { TextAreaWrapper, TextAreaInput } from './textAreaEditContextInput.js';
 import { ariaLabelForScreenReaderContent, newlinecount, SimplePagedScreenReaderStrategy } from '../screenReaderUtils.js';
-import { getDataToCopy } from '../clipboardUtils.js';
 import { TextAreaState } from './textAreaEditContextState.js';
 import { getMapForWordSeparators } from '../../../../common/core/wordCharacterClassifier.js';
+import { TextAreaEditContextRegistry } from './textAreaEditContextRegistry.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -94,7 +95,7 @@ class VisibleTextAreaData {
 }
 const canUseZeroSizeTextarea = (isFirefox);
 let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext {
-    constructor(context, overflowGuardContainer, viewController, visibleRangeProvider, _keybindingService, _instantiationService) {
+    constructor(ownerID, context, overflowGuardContainer, viewController, visibleRangeProvider, _keybindingService, _instantiationService) {
         super(context);
         this._keybindingService = _keybindingService;
         this._instantiationService = _instantiationService;
@@ -105,14 +106,13 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         this._scrollLeft = 0;
         this._scrollTop = 0;
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this._setAccessibilityOptions(options);
         this._contentLeft = layoutInfo.contentLeft;
         this._contentWidth = layoutInfo.contentWidth;
         this._contentHeight = layoutInfo.height;
         this._fontInfo = options.get(59 /* EditorOption.fontInfo */);
         this._emptySelectionClipboard = options.get(45 /* EditorOption.emptySelectionClipboard */);
-        this._copyWithSyntaxHighlighting = options.get(31 /* EditorOption.copyWithSyntaxHighlighting */);
         this._visibleTextArea = null;
         this._selections = [new Selection(1, 1, 1, 1)];
         this._modelSelections = [new Selection(1, 1, 1, 1)];
@@ -130,11 +130,11 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         this.textArea.setAttribute('spellcheck', 'false');
         this.textArea.setAttribute('aria-label', ariaLabelForScreenReaderContent(options, this._keybindingService));
         this.textArea.setAttribute('aria-required', options.get(9 /* EditorOption.ariaRequired */) ? 'true' : 'false');
-        this.textArea.setAttribute('tabindex', String(options.get(140 /* EditorOption.tabIndex */)));
+        this.textArea.setAttribute('tabindex', String(options.get(143 /* EditorOption.tabIndex */)));
         this.textArea.setAttribute('role', 'textbox');
-        this.textArea.setAttribute('aria-roledescription', localize(65, "editor"));
+        this.textArea.setAttribute('aria-roledescription', localize(69, "editor"));
         this.textArea.setAttribute('aria-multiline', 'true');
-        this.textArea.setAttribute('aria-autocomplete', options.get(104 /* EditorOption.readOnly */) ? 'none' : 'both');
+        this.textArea.setAttribute('aria-autocomplete', options.get(106 /* EditorOption.readOnly */) ? 'none' : 'both');
         this._ensureReadOnlyAttribute();
         this.textAreaCover = createFastDomNode(document.createElement('div'));
         this.textAreaCover.setPosition('absolute');
@@ -142,9 +142,7 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         overflowGuardContainer.appendChild(this.textAreaCover);
         const simplePagedScreenReaderStrategy = new SimplePagedScreenReaderStrategy();
         const textAreaInputHost = {
-            getDataToCopy: () => {
-                return getDataToCopy(this._context.viewModel, this._modelSelections, this._emptySelectionClipboard, this._copyWithSyntaxHighlighting);
-            },
+            context: this._context,
             getScreenReaderContent: () => {
                 if (this._accessibilitySupport === 1 /* AccessibilitySupport.Disabled */) {
                     // We know for a fact that a screen reader is not attached
@@ -208,6 +206,10 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
             isFirefox: isFirefox,
             isSafari: isSafari,
         }));
+        // Relay clipboard events from TextAreaInput
+        this._register(this._textAreaInput.onWillCopy(e => this._onWillCopy.fire(e)));
+        this._register(this._textAreaInput.onWillCut(e => this._onWillCut.fire(e)));
+        this._register(this._textAreaInput.onWillPaste(e => this._onWillPaste.fire(e)));
         this._register(this._textAreaInput.onKeyDown((e) => {
             this._viewController.emitKeyDown(e);
         }));
@@ -215,15 +217,17 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
             this._viewController.emitKeyUp(e);
         }));
         this._register(this._textAreaInput.onPaste((e) => {
+            let isBlock = false;
             let pasteOnNewLine = false;
             let multicursorText = null;
             let mode = null;
             if (e.metadata) {
+                isBlock = !!e.metadata.isBlock;
                 pasteOnNewLine = (this._emptySelectionClipboard && !!e.metadata.isFromEmptySelection);
                 multicursorText = (typeof e.metadata.multicursorText !== 'undefined' ? e.metadata.multicursorText : null);
                 mode = e.metadata.mode;
             }
-            this._viewController.paste(e.text, pasteOnNewLine, multicursorText, mode);
+            this._viewController.paste(e.text, pasteOnNewLine, multicursorText, mode, isBlock);
         }));
         this._register(this._textAreaInput.onCut(() => {
             this._viewController.cut();
@@ -325,6 +329,7 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         this._register(IME.onDidChange(() => {
             this._ensureReadOnlyAttribute();
         }));
+        this._register(TextAreaEditContextRegistry.register(ownerID, this));
     }
     get domNode() {
         return this.textArea;
@@ -338,6 +343,9 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         this.textAreaCover.domNode.remove();
     }
     _getAndroidWordAtPosition(position) {
+        if (position.lineNumber > this._context.viewModel.getLineCount()) {
+            return ['', 0];
+        }
         const ANDROID_WORD_SEPARATORS = '`~!@#$%^&*()-=+[{]}\\|;:",.<>/?';
         const lineContent = this._context.viewModel.getLineContent(position.lineNumber);
         const wordSeparators = getMapForWordSeparators(ANDROID_WORD_SEPARATORS, []);
@@ -378,8 +386,11 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         return [lineContent.substring(startColumn - 1, endColumn - 1), position.column - startColumn];
     }
     _getWordBeforePosition(position) {
+        if (position.lineNumber > this._context.viewModel.getLineCount()) {
+            return '';
+        }
         const lineContent = this._context.viewModel.getLineContent(position.lineNumber);
-        const wordSeparators = getMapForWordSeparators(this._context.configuration.options.get(148 /* EditorOption.wordSeparators */), []);
+        const wordSeparators = getMapForWordSeparators(this._context.configuration.options.get(151 /* EditorOption.wordSeparators */), []);
         let column = position.column;
         let distance = 0;
         while (column > 1) {
@@ -395,6 +406,9 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
     }
     _getCharacterBeforePosition(position) {
         if (position.column > 1) {
+            if (position.lineNumber > this._context.viewModel.getLineCount()) {
+                return '';
+            }
             const lineContent = this._context.viewModel.getLineContent(position.lineNumber);
             const charBefore = lineContent.charAt(position.column - 2);
             if (!isHighSurrogate(charBefore.charCodeAt(0))) {
@@ -417,7 +431,7 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         // we will size the textarea to match the width used for wrapping points computation (see `domLineBreaksComputer.ts`).
         // This is because screen readers will read the text in the textarea and we'd like that the
         // wrapping points in the textarea match the wrapping points in the editor.
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         const wrappingColumn = layoutInfo.wrappingColumn;
         if (wrappingColumn !== -1 && this._accessibilitySupport !== 1 /* AccessibilitySupport.Disabled */) {
             const fontInfo = options.get(59 /* EditorOption.fontInfo */);
@@ -432,21 +446,20 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
     // --- begin event handlers
     onConfigurationChanged(e) {
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this._setAccessibilityOptions(options);
         this._contentLeft = layoutInfo.contentLeft;
         this._contentWidth = layoutInfo.contentWidth;
         this._contentHeight = layoutInfo.height;
         this._fontInfo = options.get(59 /* EditorOption.fontInfo */);
         this._emptySelectionClipboard = options.get(45 /* EditorOption.emptySelectionClipboard */);
-        this._copyWithSyntaxHighlighting = options.get(31 /* EditorOption.copyWithSyntaxHighlighting */);
         this.textArea.setAttribute('wrap', this._textAreaWrapping && !this._visibleTextArea ? 'on' : 'off');
         const { tabSize } = this._context.viewModel.model.getOptions();
         this.textArea.domNode.style.tabSize = `${tabSize * this._fontInfo.spaceWidth}px`;
         this.textArea.setAttribute('aria-label', ariaLabelForScreenReaderContent(options, this._keybindingService));
         this.textArea.setAttribute('aria-required', options.get(9 /* EditorOption.ariaRequired */) ? 'true' : 'false');
-        this.textArea.setAttribute('tabindex', String(options.get(140 /* EditorOption.tabIndex */)));
-        if (e.hasChanged(41 /* EditorOption.domReadOnly */) || e.hasChanged(104 /* EditorOption.readOnly */)) {
+        this.textArea.setAttribute('tabindex', String(options.get(143 /* EditorOption.tabIndex */)));
+        if (e.hasChanged(41 /* EditorOption.domReadOnly */) || e.hasChanged(106 /* EditorOption.readOnly */)) {
             this._ensureReadOnlyAttribute();
         }
         if (e.hasChanged(2 /* EditorOption.accessibilitySupport */)) {
@@ -520,7 +533,7 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
         const options = this._context.configuration.options;
         // When someone requests to disable IME, we set the "readonly" attribute on the <textarea>.
         // This will prevent composition.
-        const useReadOnly = !IME.enabled || (options.get(41 /* EditorOption.domReadOnly */) && options.get(104 /* EditorOption.readOnly */));
+        const useReadOnly = !IME.enabled || (options.get(41 /* EditorOption.domReadOnly */) && options.get(106 /* EditorOption.readOnly */));
         if (useReadOnly) {
             this.textArea.setAttribute('readonly', 'true');
         }
@@ -694,18 +707,18 @@ let TextAreaEditContext = class TextAreaEditContext extends AbstractEditContext 
     }
 };
 TextAreaEditContext = __decorate([
-    __param(4, IKeybindingService),
-    __param(5, IInstantiationService)
+    __param(5, IKeybindingService),
+    __param(6, IInstantiationService)
 ], TextAreaEditContext);
 function measureText(targetDocument, text, fontInfo, tabSize) {
     if (text.length === 0) {
         return 0;
     }
-    const container = targetDocument.createElement('div');
+    const container = $('div');
     container.style.position = 'absolute';
     container.style.top = '-50000px';
     container.style.width = '50000px';
-    const regularDomNode = targetDocument.createElement('span');
+    const regularDomNode = $('span');
     applyFontInfo(regularDomNode, fontInfo);
     regularDomNode.style.whiteSpace = 'pre'; // just like the textarea
     regularDomNode.style.tabSize = `${tabSize * fontInfo.spaceWidth}px`; // just like the textarea

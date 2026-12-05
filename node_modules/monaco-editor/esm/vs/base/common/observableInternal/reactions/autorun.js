@@ -1,6 +1,6 @@
-import '../../arrays.js';
+import '../../equals.js';
 import '../../event.js';
-import { toDisposable, DisposableStore } from '../../lifecycle.js';
+import { DisposableStore, toDisposable } from '../../lifecycle.js';
 import { DebugNameData } from '../debugName.js';
 import { AutorunObserver } from './autorunImpl.js';
 import { DebugLocation } from '../debugLocation.js';
@@ -85,5 +85,39 @@ function autorunDelta(observable, handler) {
         handler({ lastValue, newValue });
     });
 }
+/**
+ * An autorun with a `dispose()` method on its `reader` which cancels the autorun.
+ * It it safe to call `dispose()` synchronously.
+ * TODO@hediet/copilot: rename to delete autorunSelfDisposable, and rename autorunSelfDisposable2 to autorunSelfDisposable.
+ */
+function registerAutorunSelfDisposable(store, fn, debugLocation = DebugLocation.ofCaller()) {
+    /* eslint-disable prefer-const -- `fn` can dispose the autorun while it first runs, before `ar` is assigned. ESLint reports the assignment, oxlint the declaration. */
+    let ar;
+    let disposeSync = false;
+    ar = autorun(reader => {
+        fn({
+            delayedStore: reader.delayedStore,
+            store: reader.store,
+            readObservable: reader.readObservable.bind(reader),
+            dispose: () => {
+                if (!ar) {
+                    // dispose on first run, ar is not initialized yet.
+                    disposeSync = true;
+                }
+                else {
+                    // dispose on reaction, ar is already registered.
+                    store.delete(ar);
+                }
+            }
+        });
+    }, debugLocation);
+    /* eslint-enable prefer-const */
+    if (disposeSync) {
+        ar.dispose();
+    }
+    else {
+        store.add(ar);
+    }
+}
 
-export { autorun, autorunDelta, autorunHandleChanges, autorunOpts, autorunWithStore, autorunWithStoreHandleChanges };
+export { autorun, autorunDelta, autorunHandleChanges, autorunOpts, autorunWithStore, autorunWithStoreHandleChanges, registerAutorunSelfDisposable };

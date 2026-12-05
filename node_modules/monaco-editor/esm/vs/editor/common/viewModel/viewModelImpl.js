@@ -23,6 +23,7 @@ import { ViewModelDecorations } from './viewModelDecorations.js';
 import { ViewModelEventDispatcher, ScrollChangedEvent, FocusChangedEvent, WidgetFocusChangedEvent, ModelContentChangedEvent, ModelLineHeightChangedEvent, ModelFontChangedEvent, ModelTokensChangedEvent, ModelLanguageConfigurationChangedEvent, ModelLanguageChangedEvent, ModelOptionsChangedEvent, ModelDecorationsChangedEvent, HiddenAreasChangedEvent, ReadOnlyEditAttemptEvent, ViewZonesChangedEvent as ViewZonesChangedEvent$1 } from '../viewModelEventDispatcher.js';
 import { ViewModelLinesFromModelAsIs, ViewModelLinesFromProjectedModel } from './viewModelLines.js';
 import { GlyphMarginLanesModel } from './glyphLanesModel.js';
+import { CustomLineHeightData } from '../viewLayout/lineHeights.js';
 
 /*---------------------------------------------------------------------------------------------
  *  Copyright (c) Microsoft Corporation. All rights reserved.
@@ -53,12 +54,13 @@ class ViewModel extends Disposable {
         else {
             const options = this._configuration.options;
             const fontInfo = options.get(59 /* EditorOption.fontInfo */);
-            const wrappingStrategy = options.get(156 /* EditorOption.wrappingStrategy */);
-            const wrappingInfo = options.get(166 /* EditorOption.wrappingInfo */);
-            const wrappingIndent = options.get(155 /* EditorOption.wrappingIndent */);
-            const wordBreak = options.get(146 /* EditorOption.wordBreak */);
-            const wrapOnEscapedLineFeeds = options.get(160 /* EditorOption.wrapOnEscapedLineFeeds */);
-            this._lines = new ViewModelLinesFromProjectedModel(this._editorId, this.model, domLineBreaksComputerFactory, monospaceLineBreaksComputerFactory, fontInfo, this.model.getOptions().tabSize, wrappingStrategy, wrappingInfo.wrappingColumn, wrappingIndent, wordBreak, wrapOnEscapedLineFeeds);
+            const wrappingStrategy = options.get(159 /* EditorOption.wrappingStrategy */);
+            const wrappingInfo = options.get(170 /* EditorOption.wrappingInfo */);
+            const wrappingIndent = options.get(158 /* EditorOption.wrappingIndent */);
+            const wordBreak = options.get(149 /* EditorOption.wordBreak */);
+            const wrapOnEscapedLineFeeds = options.get(163 /* EditorOption.wrapOnEscapedLineFeeds */);
+            const useTwoCellFullwidthCharacters = options.get(179 /* EditorOption.effectiveFullwidthCharacterWidth */) === 'twoCells';
+            this._lines = new ViewModelLinesFromProjectedModel(this._editorId, this.model, domLineBreaksComputerFactory, monospaceLineBreaksComputerFactory, fontInfo, this.model.getOptions().tabSize, wrappingStrategy, wrappingInfo.wrappingColumn, wrappingIndent, wordBreak, wrapOnEscapedLineFeeds, useTwoCellFullwidthCharacters);
         }
         this.coordinatesConverter = this._lines.createCoordinatesConverter();
         this._cursor = this._register(new CursorsController(model, this, this.coordinatesConverter, this.cursorConfig));
@@ -95,6 +97,7 @@ class ViewModel extends Disposable {
             this._eventDispatcher.emitSingleViewEvent(new ViewThemeChangedEvent(theme));
         }));
         this._updateConfigurationViewLineCountNow();
+        this.model.registerViewModel(this);
     }
     dispose() {
         // First remove listeners, as disposing the lines might end up sending
@@ -104,9 +107,13 @@ class ViewModel extends Disposable {
         this._lines.dispose();
         this._viewportStart.dispose();
         this._eventDispatcher.dispose();
+        this.model.unregisterViewModel(this);
     }
-    createLineBreaksComputer() {
-        return this._lines.createLineBreaksComputer();
+    getEditorOption(id) {
+        return this._configuration.options.get(id);
+    }
+    createLineBreaksComputer(context) {
+        return this._lines.createLineBreaksComputer(context);
     }
     addViewEventHandler(eventHandler) {
         this._eventDispatcher.addViewEventHandler(eventHandler);
@@ -120,16 +127,16 @@ class ViewModel extends Disposable {
             return [];
         }
         const decorations = this.model.getCustomLineHeightsDecorations(this._editorId);
-        return decorations.map((d) => {
-            const lineNumber = d.range.startLineNumber;
-            const viewRange = this.coordinatesConverter.convertModelRangeToViewRange(new Range(lineNumber, 1, lineNumber, this.model.getLineMaxColumn(lineNumber)));
-            return {
-                decorationId: d.id,
-                startLineNumber: viewRange.startLineNumber,
-                endLineNumber: viewRange.endLineNumber,
-                lineHeight: d.options.lineHeight || 0
-            };
-        });
+        return CustomLineHeightData.fromDecorations(decorations, this.coordinatesConverter, this._configuration);
+    }
+    _getCustomLineHeightsForLines(fromLineNumber, toLineNumber) {
+        const allowVariableLineHeights = this._configuration.options.get(5 /* EditorOption.allowVariableLineHeights */);
+        if (!allowVariableLineHeights) {
+            return [];
+        }
+        const modelRange = new Range(fromLineNumber, 1, toLineNumber, this.model.getLineMaxColumn(toLineNumber));
+        const decorations = this.model.getCustomLineHeightsDecorationsInRange(modelRange, this._editorId);
+        return CustomLineHeightData.fromDecorations(decorations, this.coordinatesConverter, this._configuration);
     }
     _updateConfigurationViewLineCountNow() {
         this._configuration.setViewLineCount(this._lines.getViewLineCount());
@@ -177,11 +184,12 @@ class ViewModel extends Disposable {
         const stableViewport = this._captureStableViewport();
         const options = this._configuration.options;
         const fontInfo = options.get(59 /* EditorOption.fontInfo */);
-        const wrappingStrategy = options.get(156 /* EditorOption.wrappingStrategy */);
-        const wrappingInfo = options.get(166 /* EditorOption.wrappingInfo */);
-        const wrappingIndent = options.get(155 /* EditorOption.wrappingIndent */);
-        const wordBreak = options.get(146 /* EditorOption.wordBreak */);
-        if (this._lines.setWrappingSettings(fontInfo, wrappingStrategy, wrappingInfo.wrappingColumn, wrappingIndent, wordBreak)) {
+        const wrappingStrategy = options.get(159 /* EditorOption.wrappingStrategy */);
+        const wrappingInfo = options.get(170 /* EditorOption.wrappingInfo */);
+        const wrappingIndent = options.get(158 /* EditorOption.wrappingIndent */);
+        const wordBreak = options.get(149 /* EditorOption.wordBreak */);
+        const useTwoCellFullwidthCharacters = options.get(179 /* EditorOption.effectiveFullwidthCharacterWidth */) === 'twoCells';
+        if (this._lines.setWrappingSettings(fontInfo, wrappingStrategy, wrappingInfo.wrappingColumn, wrappingIndent, wordBreak, useTwoCellFullwidthCharacters)) {
             eventsCollector.emitViewEvent(new ViewFlushedEvent());
             eventsCollector.emitViewEvent(new ViewLineMappingChangedEvent());
             eventsCollector.emitViewEvent(new ViewDecorationsChangedEvent(null));
@@ -190,12 +198,12 @@ class ViewModel extends Disposable {
             this.viewLayout.onFlushed(this.getLineCount(), this._getCustomLineHeights());
             this._updateConfigurationViewLineCount.schedule();
         }
-        if (e.hasChanged(104 /* EditorOption.readOnly */)) {
+        if (e.hasChanged(106 /* EditorOption.readOnly */)) {
             // Must read again all decorations due to readOnly filtering
             this._decorations.reset();
             eventsCollector.emitViewEvent(new ViewDecorationsChangedEvent(null));
         }
-        if (e.hasChanged(112 /* EditorOption.renderValidationDecorations */)) {
+        if (e.hasChanged(114 /* EditorOption.renderValidationDecorations */)) {
             this._decorations.reset();
             eventsCollector.emitViewEvent(new ViewDecorationsChangedEvent(null));
         }
@@ -207,143 +215,157 @@ class ViewModel extends Disposable {
             this._cursor.updateConfiguration(this.cursorConfig);
         }
     }
+    /**
+     * Gets called directly by the text model.
+     */
+    onDidChangeContentOrInjectedText(e) {
+        try {
+            const eventsCollector = this._eventDispatcher.beginEmitViewEvents();
+            let hadOtherModelChange = false;
+            let hadModelLineChangeThatChangedLineMapping = false;
+            const changes = (e instanceof InternalModelContentChangeEvent ? e.rawContentChangedEvent.changes : e.changes);
+            const versionId = (e instanceof InternalModelContentChangeEvent ? e.rawContentChangedEvent.versionId : null);
+            // Do a first pass to compute line mappings, and a second pass to actually interpret them
+            const lineBreaksComputer = this._lines.createLineBreaksComputer();
+            for (const change of changes) {
+                switch (change.changeType) {
+                    case 4 /* textModelEvents.RawContentChangedType.LinesInserted */: {
+                        for (let i = 0; i < change.count; i++) {
+                            lineBreaksComputer.addRequest(change.fromLineNumberPostEdit + i, null);
+                        }
+                        break;
+                    }
+                    case 2 /* textModelEvents.RawContentChangedType.LineChanged */: {
+                        lineBreaksComputer.addRequest(change.lineNumberPostEdit, null);
+                        break;
+                    }
+                }
+            }
+            const lineBreaks = lineBreaksComputer.finalize();
+            const lineBreakQueue = new ArrayQueue(lineBreaks);
+            // Collect model line ranges that need custom line height computation.
+            // We defer this until after the loop because the coordinatesConverter
+            // relies on projections that may not yet reflect all changes in the batch.
+            const customLineHeightRangesToInsert = [];
+            for (const change of changes) {
+                switch (change.changeType) {
+                    case 1 /* textModelEvents.RawContentChangedType.Flush */: {
+                        this._lines.onModelFlushed();
+                        eventsCollector.emitViewEvent(new ViewFlushedEvent());
+                        this._decorations.reset();
+                        this.viewLayout.onFlushed(this.getLineCount(), this._getCustomLineHeights());
+                        hadOtherModelChange = true;
+                        break;
+                    }
+                    case 3 /* textModelEvents.RawContentChangedType.LinesDeleted */: {
+                        const linesDeletedEvent = this._lines.onModelLinesDeleted(versionId, change.fromLineNumber, change.toLineNumber);
+                        if (linesDeletedEvent !== null) {
+                            eventsCollector.emitViewEvent(linesDeletedEvent);
+                            this.viewLayout.onLinesDeleted(linesDeletedEvent.fromLineNumber, linesDeletedEvent.toLineNumber);
+                            customLineHeightRangesToInsert.push({ fromLineNumber: change.lastUntouchedLinePostEdit, toLineNumber: change.lastUntouchedLinePostEdit });
+                        }
+                        hadOtherModelChange = true;
+                        break;
+                    }
+                    case 4 /* textModelEvents.RawContentChangedType.LinesInserted */: {
+                        const insertedLineBreaks = lineBreakQueue.takeCount(change.count);
+                        const linesInsertedEvent = this._lines.onModelLinesInserted(versionId, change.fromLineNumber, change.toLineNumber, insertedLineBreaks);
+                        if (linesInsertedEvent !== null) {
+                            eventsCollector.emitViewEvent(linesInsertedEvent);
+                            this.viewLayout.onLinesInserted(linesInsertedEvent.fromLineNumber, linesInsertedEvent.toLineNumber);
+                            customLineHeightRangesToInsert.push({ fromLineNumber: change.fromLineNumberPostEdit, toLineNumber: change.toLineNumberPostEdit });
+                        }
+                        hadOtherModelChange = true;
+                        break;
+                    }
+                    case 2 /* textModelEvents.RawContentChangedType.LineChanged */: {
+                        const changedLineBreakData = lineBreakQueue.dequeue();
+                        const [lineMappingChanged, linesChangedEvent, linesInsertedEvent, linesDeletedEvent] = this._lines.onModelLineChanged(versionId, change.lineNumber, changedLineBreakData);
+                        hadModelLineChangeThatChangedLineMapping = lineMappingChanged;
+                        if (linesChangedEvent) {
+                            eventsCollector.emitViewEvent(linesChangedEvent);
+                        }
+                        if (linesInsertedEvent) {
+                            eventsCollector.emitViewEvent(linesInsertedEvent);
+                            this.viewLayout.onLinesInserted(linesInsertedEvent.fromLineNumber, linesInsertedEvent.toLineNumber);
+                            customLineHeightRangesToInsert.push({ fromLineNumber: change.lineNumberPostEdit, toLineNumber: change.lineNumberPostEdit });
+                        }
+                        if (linesDeletedEvent) {
+                            eventsCollector.emitViewEvent(linesDeletedEvent);
+                            this.viewLayout.onLinesDeleted(linesDeletedEvent.fromLineNumber, linesDeletedEvent.toLineNumber);
+                            customLineHeightRangesToInsert.push({ fromLineNumber: change.lineNumberPostEdit, toLineNumber: change.lineNumberPostEdit });
+                        }
+                        break;
+                    }
+                    case 5 /* textModelEvents.RawContentChangedType.EOLChanged */: {
+                        // Nothing to do. The new version will be accepted below
+                        break;
+                    }
+                }
+            }
+            if (versionId !== null) {
+                this._lines.acceptVersionId(versionId);
+            }
+            // Apply deferred custom line heights now that projections are stable
+            if (customLineHeightRangesToInsert.length > 0) {
+                this.viewLayout.changeSpecialLineHeights((accessor) => {
+                    for (const range of customLineHeightRangesToInsert) {
+                        const customLineHeights = this._getCustomLineHeightsForLines(range.fromLineNumber, range.toLineNumber);
+                        for (const data of customLineHeights) {
+                            accessor.insertOrChangeCustomLineHeight(data.decorationId, data.startLineNumber, data.endLineNumber, data.lineHeight);
+                        }
+                    }
+                });
+            }
+            this.viewLayout.onHeightMaybeChanged();
+            if (!hadOtherModelChange && hadModelLineChangeThatChangedLineMapping) {
+                eventsCollector.emitViewEvent(new ViewLineMappingChangedEvent());
+                eventsCollector.emitViewEvent(new ViewDecorationsChangedEvent(null));
+                this._cursor.onLineMappingChanged(eventsCollector);
+                this._decorations.onLineMappingChanged();
+            }
+        }
+        finally {
+            this._eventDispatcher.endEmitViewEvents();
+        }
+        // Update the configuration and reset the centered view line
+        const viewportStartWasValid = this._viewportStart.isValid;
+        this._viewportStart.invalidate();
+        this._configuration.setModelLineCount(this.model.getLineCount());
+        this._updateConfigurationViewLineCountNow();
+        // Recover viewport
+        if (!this._hasFocus && this.model.getAttachedEditorCount() >= 2 && viewportStartWasValid) {
+            const modelRange = this.model._getTrackedRange(this._viewportStart.modelTrackedRange);
+            if (modelRange) {
+                const viewPosition = this.coordinatesConverter.convertModelPositionToViewPosition(modelRange.getStartPosition());
+                const viewPositionTop = this.viewLayout.getVerticalOffsetForLineNumber(viewPosition.lineNumber);
+                this.viewLayout.setScrollPosition({ scrollTop: viewPositionTop + this._viewportStart.startLineDelta }, 1 /* ScrollType.Immediate */);
+            }
+        }
+        this._handleVisibleLinesChanged();
+    }
+    /**
+     * Gets called directly by the text model.
+     */
+    emitContentChangeEvent(e) {
+        this._emitViewEvent((eventsCollector) => {
+            if (e instanceof InternalModelContentChangeEvent) {
+                eventsCollector.emitOutgoingEvent(new ModelContentChangedEvent(e.contentChangedEvent));
+            }
+            this._cursor.onModelContentChanged(eventsCollector, e);
+        });
+    }
     _registerModelEvents() {
-        this._register(this.model.onDidChangeContentOrInjectedText((e) => {
-            try {
-                const eventsCollector = this._eventDispatcher.beginEmitViewEvents();
-                let hadOtherModelChange = false;
-                let hadModelLineChangeThatChangedLineMapping = false;
-                const changes = (e instanceof InternalModelContentChangeEvent ? e.rawContentChangedEvent.changes : e.changes);
-                const versionId = (e instanceof InternalModelContentChangeEvent ? e.rawContentChangedEvent.versionId : null);
-                // Do a first pass to compute line mappings, and a second pass to actually interpret them
-                const lineBreaksComputer = this._lines.createLineBreaksComputer();
-                for (const change of changes) {
-                    switch (change.changeType) {
-                        case 4 /* textModelEvents.RawContentChangedType.LinesInserted */: {
-                            for (let lineIdx = 0; lineIdx < change.detail.length; lineIdx++) {
-                                const line = change.detail[lineIdx];
-                                let injectedText = change.injectedTexts[lineIdx];
-                                if (injectedText) {
-                                    injectedText = injectedText.filter(element => (!element.ownerId || element.ownerId === this._editorId));
-                                }
-                                lineBreaksComputer.addRequest(line, injectedText, null);
-                            }
-                            break;
-                        }
-                        case 2 /* textModelEvents.RawContentChangedType.LineChanged */: {
-                            let injectedText = null;
-                            if (change.injectedText) {
-                                injectedText = change.injectedText.filter(element => (!element.ownerId || element.ownerId === this._editorId));
-                            }
-                            lineBreaksComputer.addRequest(change.detail, injectedText, null);
-                            break;
-                        }
-                    }
-                }
-                const lineBreaks = lineBreaksComputer.finalize();
-                const lineBreakQueue = new ArrayQueue(lineBreaks);
-                for (const change of changes) {
-                    switch (change.changeType) {
-                        case 1 /* textModelEvents.RawContentChangedType.Flush */: {
-                            this._lines.onModelFlushed();
-                            eventsCollector.emitViewEvent(new ViewFlushedEvent());
-                            this._decorations.reset();
-                            this.viewLayout.onFlushed(this.getLineCount(), this._getCustomLineHeights());
-                            hadOtherModelChange = true;
-                            break;
-                        }
-                        case 3 /* textModelEvents.RawContentChangedType.LinesDeleted */: {
-                            const linesDeletedEvent = this._lines.onModelLinesDeleted(versionId, change.fromLineNumber, change.toLineNumber);
-                            if (linesDeletedEvent !== null) {
-                                eventsCollector.emitViewEvent(linesDeletedEvent);
-                                this.viewLayout.onLinesDeleted(linesDeletedEvent.fromLineNumber, linesDeletedEvent.toLineNumber);
-                            }
-                            hadOtherModelChange = true;
-                            break;
-                        }
-                        case 4 /* textModelEvents.RawContentChangedType.LinesInserted */: {
-                            const insertedLineBreaks = lineBreakQueue.takeCount(change.detail.length);
-                            const linesInsertedEvent = this._lines.onModelLinesInserted(versionId, change.fromLineNumber, change.toLineNumber, insertedLineBreaks);
-                            if (linesInsertedEvent !== null) {
-                                eventsCollector.emitViewEvent(linesInsertedEvent);
-                                this.viewLayout.onLinesInserted(linesInsertedEvent.fromLineNumber, linesInsertedEvent.toLineNumber);
-                            }
-                            hadOtherModelChange = true;
-                            break;
-                        }
-                        case 2 /* textModelEvents.RawContentChangedType.LineChanged */: {
-                            const changedLineBreakData = lineBreakQueue.dequeue();
-                            const [lineMappingChanged, linesChangedEvent, linesInsertedEvent, linesDeletedEvent] = this._lines.onModelLineChanged(versionId, change.lineNumber, changedLineBreakData);
-                            hadModelLineChangeThatChangedLineMapping = lineMappingChanged;
-                            if (linesChangedEvent) {
-                                eventsCollector.emitViewEvent(linesChangedEvent);
-                            }
-                            if (linesInsertedEvent) {
-                                eventsCollector.emitViewEvent(linesInsertedEvent);
-                                this.viewLayout.onLinesInserted(linesInsertedEvent.fromLineNumber, linesInsertedEvent.toLineNumber);
-                            }
-                            if (linesDeletedEvent) {
-                                eventsCollector.emitViewEvent(linesDeletedEvent);
-                                this.viewLayout.onLinesDeleted(linesDeletedEvent.fromLineNumber, linesDeletedEvent.toLineNumber);
-                            }
-                            break;
-                        }
-                        case 5 /* textModelEvents.RawContentChangedType.EOLChanged */: {
-                            // Nothing to do. The new version will be accepted below
-                            break;
-                        }
-                    }
-                }
-                if (versionId !== null) {
-                    this._lines.acceptVersionId(versionId);
-                }
-                this.viewLayout.onHeightMaybeChanged();
-                if (!hadOtherModelChange && hadModelLineChangeThatChangedLineMapping) {
-                    eventsCollector.emitViewEvent(new ViewLineMappingChangedEvent());
-                    eventsCollector.emitViewEvent(new ViewDecorationsChangedEvent(null));
-                    this._cursor.onLineMappingChanged(eventsCollector);
-                    this._decorations.onLineMappingChanged();
-                }
-            }
-            finally {
-                this._eventDispatcher.endEmitViewEvents();
-            }
-            // Update the configuration and reset the centered view line
-            const viewportStartWasValid = this._viewportStart.isValid;
-            this._viewportStart.invalidate();
-            this._configuration.setModelLineCount(this.model.getLineCount());
-            this._updateConfigurationViewLineCountNow();
-            // Recover viewport
-            if (!this._hasFocus && this.model.getAttachedEditorCount() >= 2 && viewportStartWasValid) {
-                const modelRange = this.model._getTrackedRange(this._viewportStart.modelTrackedRange);
-                if (modelRange) {
-                    const viewPosition = this.coordinatesConverter.convertModelPositionToViewPosition(modelRange.getStartPosition());
-                    const viewPositionTop = this.viewLayout.getVerticalOffsetForLineNumber(viewPosition.lineNumber);
-                    this.viewLayout.setScrollPosition({ scrollTop: viewPositionTop + this._viewportStart.startLineDelta }, 1 /* ScrollType.Immediate */);
-                }
-            }
-            try {
-                const eventsCollector = this._eventDispatcher.beginEmitViewEvents();
-                if (e instanceof InternalModelContentChangeEvent) {
-                    eventsCollector.emitOutgoingEvent(new ModelContentChangedEvent(e.contentChangedEvent));
-                }
-                this._cursor.onModelContentChanged(eventsCollector, e);
-            }
-            finally {
-                this._eventDispatcher.endEmitViewEvents();
-            }
-            this._handleVisibleLinesChanged();
-        }));
         const allowVariableLineHeights = this._configuration.options.get(5 /* EditorOption.allowVariableLineHeights */);
         if (allowVariableLineHeights) {
             this._register(this.model.onDidChangeLineHeight((e) => {
                 const filteredChanges = e.changes.filter((change) => change.ownerId === this._editorId || change.ownerId === 0);
                 this.viewLayout.changeSpecialLineHeights((accessor) => {
                     for (const change of filteredChanges) {
-                        const { decorationId, lineNumber, lineHeight } = change;
+                        const { decorationId, lineNumber, lineHeightMultiplier } = change;
                         const viewRange = this.coordinatesConverter.convertModelRangeToViewRange(new Range(lineNumber, 1, lineNumber, this.model.getLineMaxColumn(lineNumber)));
-                        if (lineHeight !== null) {
-                            accessor.insertOrChangeCustomLineHeight(decorationId, viewRange.startLineNumber, viewRange.endLineNumber, lineHeight);
+                        if (lineHeightMultiplier !== null) {
+                            accessor.insertOrChangeCustomLineHeight(decorationId, viewRange.startLineNumber, viewRange.endLineNumber, lineHeightMultiplier * this._configuration.options.get(75 /* EditorOption.lineHeight */));
                         }
                         else {
                             accessor.removeCustomLineHeight(decorationId);
@@ -357,7 +379,7 @@ class ViewModel extends Disposable {
                 }
             }));
         }
-        const allowVariableFonts = this._configuration.options.get(172 /* EditorOption.effectiveAllowVariableFonts */);
+        const allowVariableFonts = this._configuration.options.get(176 /* EditorOption.effectiveAllowVariableFonts */);
         if (allowVariableFonts) {
             this._register(this.model.onDidChangeFont((e) => {
                 const filteredChanges = e.changes.filter((change) => change.ownerId === this._editorId || change.ownerId === 0);
@@ -421,7 +443,7 @@ class ViewModel extends Disposable {
         }));
     }
     getFontSizeAtPosition(position) {
-        const allowVariableFonts = this._configuration.options.get(172 /* EditorOption.effectiveAllowVariableFonts */);
+        const allowVariableFonts = this._configuration.options.get(176 /* EditorOption.effectiveAllowVariableFonts */);
         if (!allowVariableFonts) {
             return null;
         }
@@ -476,7 +498,7 @@ class ViewModel extends Disposable {
         }
     }
     getVisibleRangesPlusViewportAboveBelow() {
-        const layoutInfo = this._configuration.options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = this._configuration.options.get(169 /* EditorOption.layoutInfo */);
         const lineHeight = this._configuration.options.get(75 /* EditorOption.lineHeight */);
         const linesAround = Math.max(20, Math.round(layoutInfo.height / lineHeight));
         const partialData = this.viewLayout.getLinesViewportData();
@@ -534,6 +556,22 @@ class ViewModel extends Disposable {
         const startViewLineNumber = partialData.completelyVisibleStartLineNumber;
         const endViewLineNumber = partialData.completelyVisibleEndLineNumber;
         return new Range(startViewLineNumber, this.getLineMinColumn(startViewLineNumber), endViewLineNumber, this.getLineMaxColumn(endViewLineNumber));
+    }
+    /**
+     * Applies `cursorSurroundingLines` and `stickyScroll` padding to the given view range.
+     */
+    getViewRangeWithCursorPadding(viewRange) {
+        const options = this._configuration.options;
+        const cursorSurroundingLines = options.get(35 /* EditorOption.cursorSurroundingLines */);
+        const stickyScroll = options.get(134 /* EditorOption.stickyScroll */);
+        let { startLineNumber, endLineNumber } = viewRange;
+        const padding = Math.min(Math.max(cursorSurroundingLines, stickyScroll.enabled ? stickyScroll.maxLineCount : 0), Math.floor((endLineNumber - startLineNumber + 1) / 2));
+        startLineNumber += padding;
+        endLineNumber -= Math.max(0, padding - 1);
+        if (padding === 0 || startLineNumber > endLineNumber) {
+            return viewRange;
+        }
+        return new Range(startLineNumber, this.getLineMinColumn(startLineNumber), endLineNumber, this.getLineMaxColumn(endLineNumber));
     }
     saveState() {
         const compatViewState = this.viewLayout.saveState();
@@ -645,12 +683,14 @@ class ViewModel extends Disposable {
     }
     getViewportViewLineRenderingData(visibleRange, lineNumber) {
         const viewportDecorationsCollection = this._decorations.getDecorationsViewportData(visibleRange);
-        const inlineDecorations = viewportDecorationsCollection.inlineDecorations[lineNumber - visibleRange.startLineNumber];
-        return this._getViewLineRenderingData(lineNumber, inlineDecorations, viewportDecorationsCollection.hasVariableFonts, viewportDecorationsCollection.decorations);
+        const relativeLineNumber = lineNumber - visibleRange.startLineNumber;
+        const inlineDecorations = viewportDecorationsCollection.inlineDecorations[relativeLineNumber];
+        const hasVariableFonts = viewportDecorationsCollection.hasVariableFonts[relativeLineNumber];
+        return this._getViewLineRenderingData(lineNumber, inlineDecorations, hasVariableFonts, viewportDecorationsCollection.decorations);
     }
     getViewLineRenderingData(lineNumber) {
         const decorationsCollection = this._decorations.getDecorationsOnLine(lineNumber);
-        return this._getViewLineRenderingData(lineNumber, decorationsCollection.inlineDecorations[0], decorationsCollection.hasVariableFonts, decorationsCollection.decorations);
+        return this._getViewLineRenderingData(lineNumber, decorationsCollection.inlineDecorations[0], decorationsCollection.hasVariableFonts[0], decorationsCollection.decorations);
     }
     _getViewLineRenderingData(lineNumber, inlineDecorations, hasVariableFonts, decorations) {
         const mightContainRTL = this.model.mightContainRTL();
@@ -660,13 +700,16 @@ class ViewModel extends Disposable {
         if (lineData.inlineDecorations) {
             inlineDecorations = [
                 ...inlineDecorations,
-                ...lineData.inlineDecorations.map(d => d.toInlineDecoration(lineNumber))
+                ...lineData.inlineDecorations
             ];
         }
         return new ViewLineRenderingData(lineData.minColumn, lineData.maxColumn, lineData.content, lineData.continuesWithWrappedLine, mightContainRTL, mightContainNonBasicASCII, lineData.tokens, inlineDecorations, tabSize, lineData.startVisibleColumn, this._getTextDirection(lineNumber, decorations), hasVariableFonts);
     }
     getViewLineData(lineNumber) {
         return this._lines.getViewLineData(lineNumber);
+    }
+    getViewLineContinuesWithWrappedLine(lineNumber) {
+        return this._lines.getViewLineContinuesWithWrappedLine(lineNumber);
     }
     getMinimapLinesRenderingData(startLineNumber, endLineNumber, needed) {
         const result = this._lines.getViewLinesData(startLineNumber, endLineNumber, needed);
@@ -743,46 +786,40 @@ class ViewModel extends Disposable {
                 hasNonEmptyRange = true;
             }
         }
-        if (!hasNonEmptyRange) {
+        if (!hasNonEmptyRange && !emptySelectionClipboard) {
             // all ranges are empty
-            if (!emptySelectionClipboard) {
-                return '';
-            }
-            const modelLineNumbers = modelRanges.map((r) => r.startLineNumber);
-            let result = '';
-            for (let i = 0; i < modelLineNumbers.length; i++) {
-                if (i > 0 && modelLineNumbers[i - 1] === modelLineNumbers[i]) {
-                    continue;
-                }
-                result += this.model.getLineContent(modelLineNumbers[i]) + newLineCharacter;
-            }
-            return result;
+            return { sourceRanges: [], sourceText: '' };
         }
+        const ranges = [];
+        const result = [];
+        const pushRange = (modelRange, append = '') => {
+            ranges.push(modelRange);
+            result.push(this.model.getValueInRange(modelRange, forceCRLF ? 2 /* EndOfLinePreference.CRLF */ : 0 /* EndOfLinePreference.TextDefined */) + append);
+        };
         if (hasEmptyRange && emptySelectionClipboard) {
-            // mixed empty selections and non-empty selections
-            const result = [];
+            // some (maybe all) empty selections
             let prevModelLineNumber = 0;
             for (const modelRange of modelRanges) {
                 const modelLineNumber = modelRange.startLineNumber;
                 if (modelRange.isEmpty()) {
                     if (modelLineNumber !== prevModelLineNumber) {
-                        result.push(this.model.getLineContent(modelLineNumber));
+                        pushRange(new Range(modelLineNumber, this.model.getLineMinColumn(modelLineNumber), modelLineNumber, this.model.getLineMaxColumn(modelLineNumber)), newLineCharacter);
                     }
                 }
                 else {
-                    result.push(this.model.getValueInRange(modelRange, forceCRLF ? 2 /* EndOfLinePreference.CRLF */ : 0 /* EndOfLinePreference.TextDefined */));
+                    pushRange(modelRange);
                 }
                 prevModelLineNumber = modelLineNumber;
             }
-            return result.length === 1 ? result[0] : result;
         }
-        const result = [];
-        for (const modelRange of modelRanges) {
-            if (!modelRange.isEmpty()) {
-                result.push(this.model.getValueInRange(modelRange, forceCRLF ? 2 /* EndOfLinePreference.CRLF */ : 0 /* EndOfLinePreference.TextDefined */));
+        else {
+            for (const modelRange of modelRanges) {
+                if (!modelRange.isEmpty()) {
+                    pushRange(modelRange);
+                }
             }
         }
-        return result.length === 1 ? result[0] : result;
+        return { sourceRanges: ranges, sourceText: result.length === 1 ? result[0] : result };
     }
     getRichTextToCopy(modelRanges, emptySelectionClipboard) {
         const languageId = this.model.getLanguageId();
@@ -937,8 +974,8 @@ class ViewModel extends Disposable {
     compositionType(text, replacePrevCharCnt, replaceNextCharCnt, positionDelta, source) {
         this._executeCursorEdit(eventsCollector => this._cursor.compositionType(eventsCollector, text, replacePrevCharCnt, replaceNextCharCnt, positionDelta, source));
     }
-    paste(text, pasteOnNewLine, multicursorText, source) {
-        this._executeCursorEdit(eventsCollector => this._cursor.paste(eventsCollector, text, pasteOnNewLine, multicursorText, source));
+    paste(text, pasteOnNewLine, multicursorText, source, isBlock = false) {
+        this._executeCursorEdit(eventsCollector => this._cursor.paste(eventsCollector, text, pasteOnNewLine, multicursorText, source, isBlock));
     }
     cut(source) {
         this._executeCursorEdit(eventsCollector => this._cursor.cut(eventsCollector, source));
@@ -980,14 +1017,17 @@ class ViewModel extends Disposable {
     //#endregion
     _withViewEventsCollector(callback) {
         return this._transactionalTarget.batchChanges(() => {
-            try {
-                const eventsCollector = this._eventDispatcher.beginEmitViewEvents();
-                return callback(eventsCollector);
-            }
-            finally {
-                this._eventDispatcher.endEmitViewEvents();
-            }
+            return this._emitViewEvent(callback);
         });
+    }
+    _emitViewEvent(callback) {
+        try {
+            const eventsCollector = this._eventDispatcher.beginEmitViewEvents();
+            return callback(eventsCollector);
+        }
+        finally {
+            this._eventDispatcher.endEmitViewEvents();
+        }
     }
     batchEvents(callback) {
         this._withViewEventsCollector(() => { callback(); });

@@ -19,16 +19,13 @@ class Rulers extends ViewPart {
         this.domNode.setClassName('view-rulers');
         this._renderedRulers = [];
         const options = this._context.configuration.options;
-        this._rulers = options.get(116 /* EditorOption.rulers */);
+        this._rulers = options.get(118 /* EditorOption.rulers */);
         this._typicalHalfwidthCharacterWidth = options.get(59 /* EditorOption.fontInfo */).typicalHalfwidthCharacterWidth;
-    }
-    dispose() {
-        super.dispose();
     }
     // --- begin event handlers
     onConfigurationChanged(e) {
         const options = this._context.configuration.options;
-        this._rulers = options.get(116 /* EditorOption.rulers */);
+        this._rulers = options.get(118 /* EditorOption.rulers */);
         this._typicalHalfwidthCharacterWidth = options.get(59 /* EditorOption.fontInfo */).typicalHalfwidthCharacterWidth;
         return true;
     }
@@ -47,13 +44,11 @@ class Rulers extends ViewPart {
             return;
         }
         if (currentCount < desiredCount) {
-            const { tabSize } = this._context.viewModel.model.getOptions();
-            const rulerWidth = tabSize;
             let addCount = desiredCount - currentCount;
             while (addCount > 0) {
                 const node = createFastDomNode(document.createElement('div'));
                 node.setClassName('view-ruler');
-                node.setWidth(rulerWidth);
+                node.setWidth('1ch');
                 this.domNode.appendChild(node);
                 this._renderedRulers.push(node);
                 addCount--;

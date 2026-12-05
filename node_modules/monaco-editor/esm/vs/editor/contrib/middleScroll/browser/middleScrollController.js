@@ -3,7 +3,7 @@ import { Disposable, DisposableStore } from '../../../../base/common/lifecycle.j
 import '../../../../base/common/observableInternal/index.js';
 import { observableCodeEditor } from '../../../browser/observableCodeEditor.js';
 import { Point } from '../../../common/core/2d/point.js';
-import { AnimationFrameScheduler } from '../../inlineCompletions/browser/model/animation.js';
+import { AnimationFrameScheduler } from '../../../../base/browser/animatedValue.js';
 import { appendRemoveOnDispose } from '../../../browser/widget/diffEditor/utils.js';
 import './middleScroll.css';
 import { autorun } from '../../../../base/common/observableInternal/reactions/autorun.js';
@@ -20,7 +20,7 @@ class MiddleScrollController extends Disposable {
         super();
         this._editor = _editor;
         const obsEditor = observableCodeEditor(this._editor);
-        const scrollOnMiddleClick = obsEditor.getOption(171 /* EditorOption.scrollOnMiddleClick */);
+        const scrollOnMiddleClick = obsEditor.getOption(175 /* EditorOption.scrollOnMiddleClick */);
         this._register(autorun(reader => {
             if (!scrollOnMiddleClick.read(reader)) {
                 return;

@@ -17,7 +17,7 @@ class ViewOverlayWidgets extends ViewPart {
         super(context);
         this._viewDomNode = viewDomNode;
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this._widgets = {};
         this._verticalScrollbarWidth = layoutInfo.verticalScrollbarWidth;
         this._minimapWidth = layoutInfo.minimap.minimapWidth;
@@ -34,6 +34,13 @@ class ViewOverlayWidgets extends ViewPart {
     }
     dispose() {
         super.dispose();
+        // Widgets outlive the view, so detach their dom nodes to not keep this view's DOM alive (#146841)
+        for (const widgetData of Object.values(this._widgets)) {
+            const domNode = widgetData.domNode.domNode;
+            if (domNode.parentElement === this._domNode.domNode || domNode.parentElement === this.overflowingOverlayWidgetsDomNode.domNode) {
+                domNode.remove();
+            }
+        }
         this._widgets = {};
     }
     getDomNode() {
@@ -42,7 +49,7 @@ class ViewOverlayWidgets extends ViewPart {
     // ---- begin view event handlers
     onConfigurationChanged(e) {
         const options = this._context.configuration.options;
-        const layoutInfo = options.get(165 /* EditorOption.layoutInfo */);
+        const layoutInfo = options.get(169 /* EditorOption.layoutInfo */);
         this._verticalScrollbarWidth = layoutInfo.verticalScrollbarWidth;
         this._minimapWidth = layoutInfo.minimap.minimapWidth;
         this._horizontalScrollbarHeight = layoutInfo.horizontalScrollbarHeight;
@@ -78,7 +85,7 @@ class ViewOverlayWidgets extends ViewPart {
     setWidgetPosition(widget, position) {
         const widgetData = this._widgets[widget.getId()];
         const preference = position ? position.preference : null;
-        const stack = position?.stackOridinal;
+        const stack = position?.stackOrdinal;
         if (widgetData.preference === preference && widgetData.stack === stack) {
             this._updateMaxMinWidth();
             return false;

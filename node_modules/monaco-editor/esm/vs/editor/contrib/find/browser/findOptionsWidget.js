@@ -7,6 +7,7 @@ import { FIND_IDS } from './findModel.js';
 import { asCssVariable } from '../../../../platform/theme/common/colorUtils.js';
 import '../../../../platform/theme/common/colors/baseColors.js';
 import '../../../../platform/theme/common/colors/chartsColors.js';
+import '../../../../platform/theme/common/colors/confettiColors.js';
 import '../../../../platform/theme/common/colors/editorColors.js';
 import { inputActiveOptionBackground, inputActiveOptionForeground, inputActiveOptionBorder } from '../../../../platform/theme/common/colors/inputColors.js';
 import '../../../../platform/theme/common/colors/listColors.js';
@@ -101,11 +102,7 @@ class FindOptionsWidget extends Widget {
         this._register(addDisposableListener(this._domNode, 'mouseover', (e) => this._onMouseOver()));
     }
     _keybindingLabelFor(actionId) {
-        const kb = this._keybindingService.lookupKeybinding(actionId);
-        if (!kb) {
-            return '';
-        }
-        return ` (${kb.getLabel()})`;
+        return this._keybindingService.appendKeybinding('', actionId);
     }
     dispose() {
         this._editor.removeOverlayWidget(this);
