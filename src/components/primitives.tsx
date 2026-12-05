@@ -137,3 +137,22 @@ export function Modal({ title, sub, icon, onClose, children, foot, wide }: Modal
     </div>
   )
 }
+
+// ── useRevealEntity ─────────────────────────────────────────────────────────
+// Scrolls the selected entity card (marked with data-entity-id) into view.
+// When focusId matches, also focuses and selects the card's [data-autofocus]
+// field, e.g. the name input of a freshly created group or rule.
+export function useRevealEntity(selectedId: string | null, focusId: { current: string | null }) {
+  useEffect(() => {
+    if (!selectedId) return
+    const card = document.querySelector<HTMLElement>(`[data-entity-id="${CSS.escape(selectedId)}"]`)
+    if (!card) return
+    card.scrollIntoView({ block: 'nearest', behavior: 'smooth' })
+    if (focusId.current === selectedId) {
+      focusId.current = null
+      const input = card.querySelector<HTMLInputElement>('[data-autofocus]')
+      input?.focus({ preventScroll: true })
+      input?.select()
+    }
+  }, [selectedId, focusId])
+}

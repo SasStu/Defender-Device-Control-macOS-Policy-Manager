@@ -1,8 +1,10 @@
+import { useMemo, useRef } from 'react'
 import type { Policy, DeviceGroup, ValidationError } from '../lib/types'
 import { regenerateUUID } from '../lib/regenerateUUID'
+import { groupsReachableFromRules } from '../lib/groupUsage'
 import { shortId } from '../lib/constants'
 import { Icon } from './icons'
-import { Btn, Field } from './primitives'
+import { Btn, Field, useRevealEntity } from './primitives'
 import { QueryBuilder, newQuery } from './QueryBuilder'
 
 interface GroupsViewProps {
@@ -11,6 +13,7 @@ interface GroupsViewProps {
   selectedId: string | null
   onSelect: (id: string | null) => void
   flagsFor: (scope: string, refId: string) => { error: number; warning: number }
+  onGoToRules: () => void
 }
 
 function queryKindLabel(q: DeviceGroup['query'] | undefined): string {
@@ -35,12 +38,16 @@ function EmptyHint({ icon, title, body, action }: { icon: string; title: string;
 
 export { EmptyHint }
 
-export function GroupsView({ policy, setPolicy, selectedId, onSelect, flagsFor }: GroupsViewProps) {
+export function GroupsView({ policy, setPolicy, selectedId, onSelect, flagsFor, onGoToRules }: GroupsViewProps) {
   const groups = policy.groups ?? []
+  const reachable = useMemo(() => groupsReachableFromRules(policy), [policy])
+  const focusId = useRef<string | null>(null)
+  useRevealEntity(selectedId, focusId)
 
   const addGroup = () => {
     const g: DeviceGroup = { $type: 'device', id: crypto.randomUUID(), name: 'New Group', query: newQuery() }
     setPolicy({ ...policy, groups: [...groups, g] })
+    focusId.current = g.id
     onSelect(g.id)
   }
 
@@ -83,7 +90,7 @@ export function GroupsView({ policy, setPolicy, selectedId, onSelect, flagsFor }
           const sel = selectedId === g.id
           const used = usageCount(g.id)
           return (
-            <div key={g.id} className={`card entity${sel ? ' sel' : ''}`}>
+            <div key={g.id} data-entity-id={g.id} className={`card entity${sel ? ' sel' : ''}`}>
               <div className="entity-head" onClick={() => onSelect(sel ? null : g.id)}>
                 <div className="entity-glyph"><Icon name="group" /></div>
                 <div style={{ flex: 1, minWidth: 0 }}>
@@ -98,13 +105,20 @@ export function GroupsView({ policy, setPolicy, selectedId, onSelect, flagsFor }
                     {flags.warning > 0 && <span className="inline-flag warning"><Icon name="warn" />{flags.warning}</span>}
                   </div>
                 </div>
+                {!reachable.has(g.id) && (
+                  <button type="button" className="inline-flag warning unused-flag"
+                    title="This group has no effect until a rule includes or excludes it. Click to open Rules."
+                    onClick={e => { e.stopPropagation(); onGoToRules() }}>
+                    <Icon name="warn" />Not used in any rule · Add to a rule<Icon name="chevright" />
+                  </button>
+                )}
                 <Icon name={sel ? 'chevdown' : 'chevright'} style={{ width: 16, height: 16, color: 'var(--ink-mid)' }} />
               </div>
               {sel && (
                 <div className="entity-body">
                   <div style={{ display: 'flex', gap: 12, margin: '14px 0' }}>
                     <Field label="Group name">
-                      <input className="input" value={g.name || ''} onChange={e => update(g.id, { name: e.target.value })} />
+                      <input className="input" data-autofocus value={g.name || ''} onChange={e => update(g.id, { name: e.target.value })} />
                     </Field>
                   </div>
                   <div className="subhead">Match conditions</div>
