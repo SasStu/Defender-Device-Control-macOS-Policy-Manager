@@ -1,4 +1,4 @@
-import { useState, useEffect, useMemo, useCallback, useRef } from 'react'
+import { Fragment, lazy, Suspense, useState, useEffect, useMemo, useCallback, useRef } from 'react'
 import type { editor } from 'monaco-editor'
 import type { Policy, MobileconfigWrapper, ValidationError } from './lib/types'
 import { validatePolicy } from './lib/validatePolicy'
@@ -7,7 +7,6 @@ import { defaultWrapper, sampleData } from './lib/sampleData'
 import { Icon } from './components/icons'
 import { Btn } from './components/primitives'
 import { Welcome } from './components/Welcome'
-import { JsonEditor } from './components/JsonEditor'
 import { SourceHelper } from './components/SourceHelper'
 import { GroupsView } from './components/GroupsView'
 import { RulesView } from './components/RulesView'
@@ -18,15 +17,20 @@ import { ExportModal } from './components/ExportModal'
 import { ImportModal } from './components/ImportModal'
 import { PasteMobileconfigModal } from './components/PasteMobileconfigModal'
 
+// Monaco is large: load the JSON editor only when the JSON Source view is opened
+const JsonEditor = lazy(() => import('./components/JsonEditor').then(m => ({ default: m.JsonEditor })))
+
 type Section = 'source' | 'groups' | 'rules' | 'settings' | 'simulator' | 'validation'
 
+// Ordered as a policy is built: groups, then rules that use them, then checks.
+// The raw JSON view is an expert escape hatch, so it sits last behind a divider.
 const SECTIONS: { id: Section; label: string; icon: string }[] = [
-  { id: 'source',     label: 'JSON Source',       icon: 'braces'     },
   { id: 'groups',     label: 'Device Groups',      icon: 'group'      },
   { id: 'rules',      label: 'Enforcement Rules',  icon: 'rules'      },
   { id: 'settings',   label: 'Settings',           icon: 'sliders'    },
   { id: 'simulator',  label: 'Test a Device',      icon: 'beaker'     },
   { id: 'validation', label: 'Validation',         icon: 'shieldcheck'},
+  { id: 'source',     label: 'JSON Source',       icon: 'braces'     },
 ]
 
 function stableStringify(p: unknown) { return JSON.stringify(p, null, 2) }
@@ -36,7 +40,7 @@ export default function App() {
   const [wrapper,    setWrapper]    = useState<MobileconfigWrapper>(defaultWrapper)
   const [jsonText,   setJsonText]   = useState('')
   const [parseError, setParseError] = useState<{ message: string; line: number | null } | null>(null)
-  const [section,    setSection]    = useState<Section>('source')
+  const [section,    setSection]    = useState<Section>('rules')
   const [selectedId, setSelectedId] = useState<string | null>(null)
   const [dirty,      setDirty]      = useState(false)
   const [modal,      setModal]      = useState<'export' | 'import' | 'paste-mc' | null>(null)
@@ -182,7 +186,7 @@ export default function App() {
       {!policy && (
         <Welcome
           onNew={()   => loadPolicy(createNewPolicy(), defaultWrapper(), 'groups')}
-          onSample={()  => { const s = sampleData(); loadPolicy(s.policy, s.wrapper, 'source') }}
+          onSample={()  => { const s = sampleData(); loadPolicy(s.policy, s.wrapper, 'rules') }}
           onImport={()  => setModal('import')}
           onPaste={async () => {
             try {
@@ -213,12 +217,15 @@ export default function App() {
                   ? <span className="nav-badge warnb">{warnCount}</span>
                   : <span className="nav-badge">0</span>
               return (
-                <button key={s.id} className={`nav-item${section === s.id ? ' active' : ''}`}
-                  onClick={() => setSection(s.id)}>
-                  <Icon name={s.icon} className="nav-icn" />
-                  <span>{s.label}</span>
-                  {badge}
-                </button>
+                <Fragment key={s.id}>
+                  {s.id === 'source' && <div className="nav-sep" role="separator" />}
+                  <button className={`nav-item${section === s.id ? ' active' : ''}`}
+                    onClick={() => setSection(s.id)}>
+                    <Icon name={s.icon} className="nav-icn" />
+                    <span>{s.label}</span>
+                    {badge}
+                  </button>
+                </Fragment>
               )
             })}
           </div>
@@ -270,14 +277,17 @@ export default function App() {
             {section === 'source' && (
               <div style={{ display: 'flex', flex: 1, minHeight: 0 }}>
                 <div style={{ flex: 1, display: 'flex', minWidth: 0 }}>
+                  <Suspense fallback={<div className="muted" style={{ padding: 20 }}>Loading editor…</div>}>
                   <JsonEditor text={jsonText} onChange={onJsonChange} errors={errors}
                     parseError={parseError} onFormat={formatJson} onEditorMount={onEditorMount} dark={dark} />
+                  </Suspense>
                 </div>
               </div>
             )}
             {section === 'groups' && (
               <GroupsView policy={policy} setPolicy={updatePolicy}
-                selectedId={selectedId} onSelect={setSelectedId} flagsFor={flagsFor} />
+                selectedId={selectedId} onSelect={setSelectedId} flagsFor={flagsFor}
+                onGoToRules={() => { setSection('rules'); setSelectedId(null) }} />
             )}
             {section === 'rules' && (
               <RulesView policy={policy} setPolicy={updatePolicy}
@@ -327,11 +337,11 @@ export default function App() {
       )}
       {modal === 'import' && (
         <ImportModal toast={toast} onClose={() => setModal(null)}
-          onImport={r => loadPolicy(r.policy, r.wrapper, 'source')} />
+          onImport={r => loadPolicy(r.policy, r.wrapper, 'rules')} />
       )}
       {modal === 'paste-mc' && (
         <PasteMobileconfigModal toast={toast} onClose={() => setModal(null)}
-          onImport={r => loadPolicy(r.policy, r.wrapper, 'source')} />
+          onImport={r => loadPolicy(r.policy, r.wrapper, 'rules')} />
       )}
 
       <Toasts toasts={toasts} />

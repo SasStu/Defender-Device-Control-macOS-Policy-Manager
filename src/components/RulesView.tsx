@@ -1,8 +1,8 @@
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import type { Policy, Rule, Entry, DeviceGroup } from '../lib/types'
 import { ENTRY_CATEGORIES, ENFORCEMENTS, accessLabel, shortId, ruleSummary, CAT_ICON } from '../lib/constants'
 import { Icon } from './icons'
-import { Btn, Check, Field, Segmented } from './primitives'
+import { Btn, Check, Field, Segmented, useRevealEntity } from './primitives'
 import { EmptyHint } from './GroupsView'
 
 // ── helpers ───────────────────────────────────────────────────────────────────
@@ -198,7 +198,7 @@ function RuleBody({ rule, groups, policy: _policy, onUpdate, onDelete }: RuleBod
     <div className="entity-body">
       <div style={{ margin: '14px 0' }}>
         <Field label="Rule name">
-          <input className="input" value={rule.name || ''} onChange={e => onUpdate({ name: e.target.value })} />
+          <input className="input" data-autofocus value={rule.name || ''} onChange={e => onUpdate({ name: e.target.value })} />
         </Field>
       </div>
 
@@ -242,6 +242,8 @@ interface RulesViewProps {
 export function RulesView({ policy, setPolicy, selectedId, onSelect, flagsFor }: RulesViewProps) {
   const rules  = policy.rules  ?? []
   const groups = policy.groups ?? []
+  const focusId = useRef<string | null>(null)
+  useRevealEntity(selectedId, focusId)
 
   const addRule = () => {
     const r: Rule = {
@@ -249,6 +251,7 @@ export function RulesView({ policy, setPolicy, selectedId, onSelect, flagsFor }:
       entries: [{ $type: 'removableMedia', id: crypto.randomUUID(), enforcement: { $type: 'deny' }, access: ['read', 'write', 'execute'] }],
     }
     setPolicy({ ...policy, rules: [...rules, r] })
+    focusId.current = r.id
     onSelect(r.id)
   }
 
@@ -288,7 +291,7 @@ export function RulesView({ policy, setPolicy, selectedId, onSelect, flagsFor }:
           const sel   = selectedId === r.id
           const enfTypes = summarizeEnforcement(r)
           return (
-            <div key={r.id} className={`card entity${sel ? ' sel' : ''}`}>
+            <div key={r.id} data-entity-id={r.id} className={`card entity${sel ? ' sel' : ''}`}>
               <div className="entity-head" onClick={() => onSelect(sel ? null : r.id)}>
                 <div className="entity-glyph" style={{ position: 'relative' }}>
                   <span style={{ position: 'absolute', top: -7, left: -7, width: 18, height: 18, borderRadius: 5, background: 'var(--bg-4)', color: 'var(--ink-mid)', fontSize: 10, fontFamily: 'var(--mono)', display: 'grid', placeItems: 'center', border: '1px solid var(--line)' }}>{idx + 1}</span>

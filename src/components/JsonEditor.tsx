@@ -1,11 +1,11 @@
 import { useCallback, useRef } from 'react'
 import MonacoEditor from '@monaco-editor/react'
-import type { BeforeMount, OnMount } from '@monaco-editor/react'
+import type { OnMount } from '@monaco-editor/react'
 import type { editor } from 'monaco-editor'
+import '../lib/monaco'
 import { Icon } from './icons'
 import { Btn } from './primitives'
 import type { ValidationError } from '../lib/types'
-import SCHEMA from '../lib/deviceControlPolicySchema.json'
 
 interface JsonEditorProps {
   text: string
@@ -15,18 +15,6 @@ interface JsonEditorProps {
   onChange: (txt: string) => void
   onFormat: () => void
   onEditorMount: (ed: editor.IStandaloneCodeEditor) => void
-}
-
-const configureMonaco: BeforeMount = (monaco) => {
-  monaco.languages.json.jsonDefaults.setDiagnosticsOptions({
-    validate: true,
-    schemaRequest: 'ignore',
-    schemas: [{
-      uri: 'policy-schema://main',
-      fileMatch: ['*'],
-      schema: SCHEMA as object,
-    }],
-  })
 }
 
 export function JsonEditor({ text, parseError, errors, dark, onChange, onFormat, onEditorMount }: JsonEditorProps) {
@@ -60,7 +48,6 @@ export function JsonEditor({ text, parseError, errors, dark, onChange, onFormat,
           language="json"
           value={text}
           onChange={val => onChange(val ?? '')}
-          beforeMount={configureMonaco}
           onMount={handleMount}
           theme={dark ? 'vs-dark' : 'vs'}
           options={{
