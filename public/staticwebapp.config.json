@@ -1,4 +1,7 @@
 {
+  "routes": [
+    { "route": "/.htaccess", "statusCode": 404 }
+  ],
   "navigationFallback": {
     "rewrite": "/index.html",
     "exclude": ["/assets/*"]
